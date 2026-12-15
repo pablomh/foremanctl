@@ -1,0 +1,368 @@
+---
+# Discover the set from the deployed .image quadlet units so the published
+# images always match what this deployment actually runs. A second static list
+# drifts whenever images.yml or a feature changes.
+- name: Find deployed image quadlet units
+  ansible.builtin.find:
+    paths: "{{ infra_images_quadlet_dir }}"
+    patterns: "*.image"
+    file_type: file
+  register: infra_images_unit_files
+
+- name: Read the image reference from each deployed unit
+  ansible.builtin.slurp:
+    src: "{{ item.path }}"
+  loop: "{{ infra_images_unit_files.files }}"
+  loop_control:
+    label: "{{ item.path | basename }}"
+  register: infra_images_unit_contents
+
+- name: Start the deployed image reference map
+  ansible.builtin.set_fact:
+    infra_images_deployed_refs: {}
+
+- name: Build the deployed image reference map
+  ansible.builtin.set_fact:
+    infra_images_deployed_refs: >-
+      {{ infra_images_deployed_refs
+         | combine({infra_images_unit_name: infra_images_unit_ref}) }}
+  vars:
+    infra_images_unit_name: "{{ item.item.path | basename | regex_replace('\\.image$', '') }}"
+    infra_images_unit_ref: >-
+      {{ (item.content | b64decode
+          | regex_findall('^Image=(.+)$', multiline=true))
+         | first | default('') | trim }}
+  loop: "{{ infra_images_unit_contents.results }}"
+  loop_control:
+    label: "{{ item.item.path | basename }}"
+  when: infra_images_unit_ref | length > 0
+
+- name: Query resolved image units for drop-in overrides
+  # A vendor may repoint an image via a quadlet drop-in without touching the
+  # unit file - ask systemd for the merged result.
+  community.general.systemd_info:
+    unitname: >-
+      {{ infra_images_deployed_refs.keys()
+         | map('regex_replace', '$', '-image.service') | list }}
+    extra_properties:
+      - ExecStart
+  register: infra_images_deployed_units
+  when: infra_images_deployed_refs | length > 0
+
+- name: Prefer the merged systemd image reference over the unit file
+  ansible.builtin.set_fact:
+    infra_images_deployed_refs: >-
+      {{ infra_images_deployed_refs
+         | combine({infra_images_unit_name: infra_images_unit_match[0]}
+                   if infra_images_unit_match | length > 0 else {}) }}
+  vars:
+    infra_images_unit_name: "{{ infra_images_unit_result.key | regex_replace('-image.service$', '') }}"
+    infra_images_unit_match: >-
+      {{ infra_images_unit_result.value.execstart | default('')
+         | regex_findall('pull --policy \S+ (\S+)') }}
+  loop: "{{ (infra_images_deployed_units | default({})).units | default({}) | dict2items }}"
+  loop_control:
+    loop_var: infra_images_unit_result
+    label: "{{ infra_images_unit_result.key }}"
+
+- name: Start the selected image set
+  ansible.builtin.set_fact:
+    infra_images_selected: []
+
+- name: Build selected image definitions from the deployed refs
+  ansible.builtin.set_fact:
+    infra_images_selected: >-
+      {{ infra_images_selected + [{
+           'key': item.key,
+           'value': {
+             'unit_name': item.key,
+             'repository_name': infra_images_repository_name_overrides.get(item.key, infra_images_repo_name),
+             'url': infra_images_url,
+             'upstream_name': infra_images_upstream,
+             'base_tag': infra_images_tag,
+           }
+         }] }}
+  vars:
+    # Foremanctl image refs are registry/namespace/name:tag; the registry is
+    # always the first path component.
+    infra_images_ref: "{{ item.value }}"
+    infra_images_tag: >-
+      {{ (infra_images_ref | regex_findall(':([^/:]+)$')) | first | default('latest') }}
+    infra_images_name_path: "{{ infra_images_ref | regex_replace(':([^/:]+)$', '') }}"
+    infra_images_parts: "{{ infra_images_name_path.split('/') }}"
+    infra_images_registry: "{{ infra_images_parts[0] }}"
+    infra_images_repo_name: "{{ infra_images_parts | last }}"
+    infra_images_upstream: "{{ infra_images_parts[1:] | join('/') }}"
+    infra_images_url: "https://{{ infra_images_registry }}"
+  loop: "{{ infra_images_deployed_refs | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+
+- name: Add extra images not already discovered
+  # infra_images_extra covers images the server should publish but does not run
+  # itself. Existing vendor files that still use infra_registry_images are
+  # accepted as extras.
+  ansible.builtin.set_fact:
+    infra_images_selected: >-
+      {{ infra_images_selected + [{
+           'key': infra_images_extra_name,
+           'value': infra_images_extra_entry | combine({
+             'unit_name': infra_images_extra_name,
+             'repository_name': infra_images_extra_entry.repository_name
+                                | default(infra_images_extra_name),
+             'url': infra_images_extra_entry.url | default(infra_registry_url),
+           })
+         }] }}
+  vars:
+    infra_images_extra_entry: "{{ infra_images_extra_item.value }}"
+    infra_images_extra_name: >-
+      {{ infra_images_extra_entry.unit_name | default(infra_images_extra_item.key) }}
+  loop: >-
+    {{ ((infra_images_extra | default({}))
+        | combine(infra_registry_images | default({}))) | dict2items }}
+  loop_control:
+    loop_var: infra_images_extra_item
+    label: "{{ infra_images_extra_item.key }}"
+  when: >-
+    infra_images_extra_name not in
+    (infra_images_selected | map(attribute='value.unit_name') | list)
+
+- name: Sort the selected image set
+  ansible.builtin.set_fact:
+    infra_images_selected: "{{ infra_images_selected | sort(attribute='key') }}"
+
+- name: Confirm at least one image is defined
+  ansible.builtin.assert:
+    that:
+      - infra_images_selected | length > 0
+    fail_msg: >-
+      No deployed image units were found in {{ infra_images_quadlet_dir }} and
+      infra_images_extra is empty. Set infra_images_extra to publish images the
+      server does not run itself.
+    quiet: true
+
+- name: Confirm repository names are unique
+  ansible.builtin.assert:
+    that:
+      - >-
+        (infra_images_selected | map(attribute='value.repository_name') | unique | length)
+        == (infra_images_selected | length)
+    fail_msg: >-
+      Duplicate repository names in the selected image set.
+      Set infra_images_repository_name_overrides to disambiguate.
+    quiet: true
+
+- name: Create product for infra images
+  theforeman.foreman.product:
+    oauth1_consumer_key: "{{ foreman_oauth_consumer_key }}"
+    oauth1_consumer_secret: "{{ foreman_oauth_consumer_secret }}"
+    server_url: "{{ foreman_url }}"
+    validate_certs: false
+    name: "{{ infra_images_product_name }}"
+    organization: "{{ infra_images_organization }}"
+    state: present
+  register: infra_images_product_result
+  until: infra_images_product_result is not failed
+  retries: "{{ infra_images_api_call_retries }}"
+  delay: "{{ infra_images_api_call_delay }}"
+
+- name: Get organization info for registry path
+  theforeman.foreman.resource_info:
+    oauth1_consumer_key: "{{ foreman_oauth_consumer_key }}"
+    oauth1_consumer_secret: "{{ foreman_oauth_consumer_secret }}"
+    server_url: "{{ foreman_url }}"
+    validate_certs: false
+    resource: organizations
+    search: "name=\"{{ infra_images_organization }}\""
+  register: infra_images_org_info
+  until: infra_images_org_info is not failed
+  retries: "{{ infra_images_api_call_retries }}"
+  delay: "{{ infra_images_api_call_delay }}"
+
+- name: Extract organization label
+  ansible.builtin.set_fact:
+    infra_images_org_label: "{{ infra_images_org_info.resources[0].label | lower }}"
+
+- name: Get product info for registry path
+  theforeman.foreman.resource_info:
+    oauth1_consumer_key: "{{ foreman_oauth_consumer_key }}"
+    oauth1_consumer_secret: "{{ foreman_oauth_consumer_secret }}"
+    server_url: "{{ foreman_url }}"
+    validate_certs: false
+    resource: products
+    organization: "{{ infra_images_organization }}"
+    search: "name=\"{{ infra_images_product_name }}\""
+  register: infra_images_product_info
+  until: infra_images_product_info is not failed
+  retries: "{{ infra_images_api_call_retries }}"
+  delay: "{{ infra_images_api_call_delay }}"
+
+- name: Extract product label
+  ansible.builtin.set_fact:
+    infra_images_product_label: "{{ infra_images_product_info.resources[0].label | lower }}"
+
+- name: Check local presence of live-deployed infra images
+  containers.podman.podman_image_info:
+    name: "{{ infra_images_deployed_refs[item.value.unit_name] }}"
+  loop: "{{ infra_images_selected | selectattr('value.unit_name', 'in', infra_images_deployed_refs.keys() | list) | list }}"
+  loop_control:
+    label: "{{ item.value.repository_name }}"
+  register: infra_images_local_checks
+
+- name: Reset the set of images present in local container storage
+  ansible.builtin.set_fact:
+    infra_images_present_locally: []
+
+- name: Record which live-deployed images are present in local container storage
+  ansible.builtin.set_fact:
+    infra_images_present_locally: >-
+      {{ infra_images_present_locally + [infra_images_local_result.item.value.unit_name] }}
+  when:
+    - images_air_gapped
+    - infra_images_local_result.images | length > 0
+  loop: "{{ infra_images_local_checks.results }}"
+  loop_control:
+    loop_var: infra_images_local_result
+    label: "{{ infra_images_local_result.item.value.repository_name }}"
+
+- name: Create container repositories
+  theforeman.foreman.repository:
+    oauth1_consumer_key: "{{ foreman_oauth_consumer_key }}"
+    oauth1_consumer_secret: "{{ foreman_oauth_consumer_secret }}"
+    server_url: "{{ foreman_url }}"
+    validate_certs: false
+    name: "{{ item.value.repository_name }}"
+    product: "{{ infra_images_product_name }}"
+    organization: "{{ infra_images_organization }}"
+    content_type: docker
+    url: "{{ item.value.url }}"
+    docker_upstream_name: "{{ item.value.upstream_name }}"
+    include_tags:
+      - "{{ item.value.base_tag }}"
+    upstream_username: "{{ registry_username | default(omit) }}"
+    upstream_password: "{{ registry_password | default(omit) }}"
+    state: present
+  when: item.value.unit_name not in infra_images_present_locally
+  loop: "{{ infra_images_selected }}"
+  loop_control:
+    label: "{{ item.value.repository_name }}"
+  no_log: true
+  register: infra_images_repo_result
+  until: infra_images_repo_result is not failed
+  retries: "{{ infra_images_api_call_retries }}"
+  delay: "{{ infra_images_api_call_delay }}"
+
+- name: Push locally-present infra images directly into this server's registry
+  # Katello rejects docker content uploads via its API, so images already
+  # present locally are pushed with skopeo instead of synced from upstream.
+  when: infra_images_present_locally | length > 0
+  block:
+    - name: Log in to this server's own container registry for push
+      containers.podman.podman_login:
+        registry: "{{ ansible_facts['fqdn'] }}"
+        username: "{{ foreman_initial_admin_username }}"
+        password: "{{ foreman_initial_admin_password }}"
+        authfile: "{{ infra_images_push_authfile }}"
+
+    - name: Restrict permissions on the push authfile
+      ansible.builtin.file:
+        path: "{{ infra_images_push_authfile }}"
+        mode: '0600'
+
+    - name: Push locally-present images into the infra images product
+      ansible.builtin.command:
+        cmd: >-
+          skopeo copy
+          --authfile {{ infra_images_push_authfile }}
+          containers-storage:{{ infra_images_ref }}
+          docker://{{ infra_images_destination }}
+      vars:
+        infra_images_ref: "{{ infra_images_deployed_refs[item.value.unit_name] }}"
+        infra_images_destination: >-
+          {{ [ansible_facts['fqdn'], infra_images_org_label, infra_images_product_label, item.value.repository_name]
+             | join('/') }}:{{ infra_images_ref.rsplit(':', 1)[1] }}
+      loop: "{{ infra_images_selected | selectattr('value.unit_name', 'in', infra_images_present_locally) | list }}"
+      loop_control:
+        label: "{{ item.value.repository_name }}"
+      changed_when: true
+
+- name: Synchronize repositories not present locally
+  # present-locally repos were never created via the API (Pulp vivifies them
+  # on push), so only sync the ones that actually went through it.
+  theforeman.foreman.repository_sync:
+    oauth1_consumer_key: "{{ foreman_oauth_consumer_key }}"
+    oauth1_consumer_secret: "{{ foreman_oauth_consumer_secret }}"
+    server_url: "{{ foreman_url }}"
+    validate_certs: false
+    product: "{{ infra_images_product_name }}"
+    organization: "{{ infra_images_organization }}"
+    repository: "{{ item.value.repository_name }}"
+  loop: "{{ infra_images_selected | rejectattr('value.unit_name', 'in', infra_images_present_locally) | list }}"
+  loop_control:
+    label: "{{ item.value.repository_name }}"
+  register: infra_images_sync_result
+  until: infra_images_sync_result is not failed
+  retries: "{{ infra_images_api_call_retries }}"
+  delay: "{{ infra_images_api_call_delay }}"
+
+- name: Build published registry paths
+  ansible.builtin.set_fact:
+    infra_images_repo_paths: >-
+      {{ infra_images_selected
+         | map(attribute='value.repository_name')
+         | map('regex_replace', '^', '  ' ~ infra_images_org_label ~ '/' ~ infra_images_product_label ~ '/')
+         | list }}
+
+- name: Query the container registry catalog
+  ansible.builtin.uri:
+    url: "{{ foreman_url }}/v2/_catalog"
+    client_cert: "{{ client_certificate }}"
+    client_key: "{{ client_key }}"
+    ca_path: "{{ ca_bundle }}"
+    validate_certs: true
+  register: infra_images_catalog
+  until: >-
+    infra_images_expected_paths
+    | difference(infra_images_catalog.json.repositories | default([]))
+    | length == 0
+  retries: "{{ infra_images_api_call_retries }}"
+  delay: "{{ infra_images_api_call_delay }}"
+  vars:
+    infra_images_expected_paths: >-
+      {{ infra_images_selected
+         | map(attribute='value.repository_name')
+         | map('regex_replace', '^', infra_images_org_label ~ '/' ~ infra_images_product_label ~ '/')
+         | list }}
+
+- name: Confirm each repository is published in the registry catalog
+  ansible.builtin.assert:
+    that:
+      - infra_images_expected_path in (infra_images_catalog.json.repositories | default([]))
+    fail_msg: >-
+      Expected path '{{ infra_images_expected_path }}' is not present in the
+      container registry catalog at {{ foreman_url }}/v2/_catalog.
+      The product sync may be incomplete.
+    quiet: true
+  vars:
+    infra_images_expected_path: "{{ infra_images_org_label }}/{{ infra_images_product_label }}/{{ item.value.repository_name }}"
+  loop: "{{ infra_images_selected }}"
+  loop_control:
+    label: "{{ item.value.repository_name }}"
+
+- name: Display setup summary
+  ansible.builtin.debug:
+    msg: >-
+      {{ infra_images_summary_top + infra_images_repo_paths + infra_images_summary_bottom }}
+  vars:
+    infra_images_summary_top:
+      - "=============================================="
+      - "Foreman Infra Container Images Setup Complete"
+      - "=============================================="
+      - ""
+      - "Product: {{ infra_images_product_name }}"
+      - "Repositories created: {{ infra_images_selected | length }}"
+    infra_images_summary_bottom:
+      - ""
+      - "The shared parent -- {{ infra_images_org_label }}/{{ infra_images_product_label }} -- is your"
+      - "registry location for deployment."
+      - "=============================================="

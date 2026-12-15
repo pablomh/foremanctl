@@ -1,0 +1,20 @@
+---
+# The set of images to publish is discovered from the deployed .image quadlet
+# units, so it always matches what this deployment runs.
+#
+# This file only carries optional extras and overrides:
+#
+# - infra_images_extra: images the server should publish but does not run
+#   itself (for example, serving a different flavor). Each entry uses the same
+#   keys as the discovered set: repository_name, upstream_name, base_tag, and
+#   optionally unit_name and url.
+# - infra_images_repository_name_overrides: map a discovered unit name to a
+#   different repository name. Only needed when two refs share a last path
+#   component.
+#
+# Downstream vendors normally do not need either: their images.yml/quadlet
+# config already defines the refs that the deployed units report.
+
+infra_registry_url: https://quay.io
+infra_images_extra: {}
+infra_images_repository_name_overrides: {}

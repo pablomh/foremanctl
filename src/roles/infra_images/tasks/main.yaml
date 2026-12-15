@@ -17,17 +17,15 @@
     label: "{{ item.path | basename }}"
   register: infra_images_unit_contents
 
-- name: Reset the discovered unit list
+- name: Start the deployed image reference map
   ansible.builtin.set_fact:
-    infra_images_discovered: []
+    infra_images_deployed_refs: {}
 
-- name: Build the discovered unit list
+- name: Build the deployed image reference map
   ansible.builtin.set_fact:
-    infra_images_discovered: >-
-      {{ infra_images_discovered + [{
-           'unit_name': infra_images_unit_name,
-           'ref': infra_images_unit_ref,
-         }] }}
+    infra_images_deployed_refs: >-
+      {{ infra_images_deployed_refs
+         | combine({infra_images_unit_name: infra_images_unit_ref}) }}
   vars:
     infra_images_unit_name: "{{ item.item.path | basename | regex_replace('\\.image$', '') }}"
     infra_images_unit_ref: >-
@@ -44,24 +42,12 @@
   # unit file - ask systemd for the merged result.
   community.general.systemd_info:
     unitname: >-
-      {{ infra_images_discovered | map(attribute='unit_name')
+      {{ infra_images_deployed_refs.keys()
          | map('regex_replace', '$', '-image.service') | list }}
     extra_properties:
       - ExecStart
   register: infra_images_deployed_units
-  when: infra_images_discovered | length > 0
-
-- name: Reset the deployed image reference map
-  ansible.builtin.set_fact:
-    infra_images_deployed_refs: {}
-
-- name: Seed the deployed image reference map from the unit files
-  ansible.builtin.set_fact:
-    infra_images_deployed_refs: >-
-      {{ infra_images_deployed_refs | combine({item.unit_name: item.ref}) }}
-  loop: "{{ infra_images_discovered }}"
-  loop_control:
-    label: "{{ item.unit_name }}"
+  when: infra_images_deployed_refs | length > 0
 
 - name: Prefer the merged systemd image reference over the unit file
   ansible.builtin.set_fact:
@@ -79,7 +65,7 @@
     loop_var: infra_images_unit_result
     label: "{{ infra_images_unit_result.key }}"
 
-- name: Reset the selected image list
+- name: Start the selected image set
   ansible.builtin.set_fact:
     infra_images_selected: []
 
@@ -87,66 +73,38 @@
   ansible.builtin.set_fact:
     infra_images_selected: >-
       {{ infra_images_selected + [{
-           'key': infra_images_unit_name,
+           'key': item.key,
            'value': {
-             'unit_name': infra_images_unit_name,
-             'repository_name': infra_images_repo_name,
+             'unit_name': item.key,
+             'repository_name': infra_images_repository_name_overrides.get(item.key, infra_images_repo_name),
              'url': infra_images_url,
              'upstream_name': infra_images_upstream,
              'base_tag': infra_images_tag,
            }
          }] }}
   vars:
-    infra_images_unit_name: "{{ item.unit_name }}"
-    infra_images_ref: "{{ infra_images_deployed_refs.get(item.unit_name, item.ref) }}"
-    infra_images_ref_clean: "{{ infra_images_ref | regex_replace('@sha256:[0-9a-f]+$', '') }}"
-    infra_images_digest: >-
-      {{ (infra_images_ref | regex_findall('@(sha256:[0-9a-f]+)$'))
-         | first | default('') }}
+    # Foremanctl image refs are registry/namespace/name:tag; the registry is
+    # always the first path component.
+    infra_images_ref: "{{ item.value }}"
     infra_images_tag: >-
-      {{ infra_images_digest if infra_images_digest | length > 0
-         else ((infra_images_ref_clean | regex_findall(':([^/:]+)$'))
-               | first | default('latest')) }}
-    infra_images_name_path: >-
-      {{ infra_images_ref_clean | regex_replace(':([^/:]+)$', '')
-         if infra_images_digest | length == 0 else infra_images_ref_clean }}
+      {{ (infra_images_ref | regex_findall(':([^/:]+)$')) | first | default('latest') }}
+    infra_images_name_path: "{{ infra_images_ref | regex_replace(':([^/:]+)$', '') }}"
     infra_images_parts: "{{ infra_images_name_path.split('/') }}"
-    infra_images_registry: >-
-      {{ infra_images_parts[0]
-         if ((infra_images_parts | length > 1)
-             and ('.' in infra_images_parts[0] or ':' in infra_images_parts[0]
-                  or infra_images_parts[0] == 'localhost'))
-         else 'docker.io' }}
+    infra_images_registry: "{{ infra_images_parts[0] }}"
     infra_images_repo_name: "{{ infra_images_parts | last }}"
-    infra_images_upstream: >-
-      {{ infra_images_parts[1:] | join('/')
-         if ((infra_images_parts | length > 1)
-             and ('.' in infra_images_parts[0] or ':' in infra_images_parts[0]
-                  or infra_images_parts[0] == 'localhost'))
-         else infra_images_name_path }}
-    infra_images_url: >-
-      {{ 'https://registry-1.docker.io' if infra_images_registry == 'docker.io'
-         else ('https://' ~ infra_images_registry) }}
-  loop: "{{ infra_images_discovered }}"
+    infra_images_upstream: "{{ infra_images_parts[1:] | join('/') }}"
+    infra_images_url: "https://{{ infra_images_registry }}"
+  loop: "{{ infra_images_deployed_refs | dict2items }}"
   loop_control:
-    label: "{{ item.unit_name }}"
+    label: "{{ item.key }}"
 
-- name: Fold legacy static definitions into the extra set
-  # Keep an existing vendor override working, but only as extras; the
-  # discovered set remains the source of truth.
+- name: Add extra images not already discovered
+  # infra_images_extra covers images the server should publish but does not run
+  # itself. Existing vendor files that still use infra_registry_images are
+  # accepted as extras.
   ansible.builtin.set_fact:
-    infra_images_extra: >-
-      {{ (infra_images_extra | default({}))
-         | combine(infra_registry_images | default({})) }}
-
-- name: Reset the extra image list
-  ansible.builtin.set_fact:
-    infra_images_extra_selected: []
-
-- name: Select extra images not already discovered
-  ansible.builtin.set_fact:
-    infra_images_extra_selected: >-
-      {{ infra_images_extra_selected + [{
+    infra_images_selected: >-
+      {{ infra_images_selected + [{
            'key': infra_images_extra_name,
            'value': infra_images_extra_entry | combine({
              'unit_name': infra_images_extra_name,
@@ -159,7 +117,9 @@
     infra_images_extra_entry: "{{ infra_images_extra_item.value }}"
     infra_images_extra_name: >-
       {{ infra_images_extra_entry.unit_name | default(infra_images_extra_item.key) }}
-  loop: "{{ (infra_images_extra | default({})) | dict2items }}"
+  loop: >-
+    {{ ((infra_images_extra | default({}))
+        | combine(infra_registry_images | default({}))) | dict2items }}
   loop_control:
     loop_var: infra_images_extra_item
     label: "{{ infra_images_extra_item.key }}"
@@ -167,32 +127,9 @@
     infra_images_extra_name not in
     (infra_images_selected | map(attribute='value.unit_name') | list)
 
-- name: Add extra images to the selected set
+- name: Sort the selected image set
   ansible.builtin.set_fact:
-    infra_images_selected: "{{ infra_images_selected + infra_images_extra_selected }}"
-
-- name: Reset the overridden image list
-  ansible.builtin.set_fact:
-    infra_images_overridden: []
-
-- name: Apply repository name overrides
-  # Only needed when two refs share a last path component and need distinct
-  # repository names in the product.
-  ansible.builtin.set_fact:
-    infra_images_overridden: >-
-      {{ infra_images_overridden + [ infra_images_item
-         | combine({'value': infra_images_item.value
-            | combine({'repository_name': infra_images_repository_name_overrides[infra_images_item.value.unit_name]})})
-         if infra_images_item.value.unit_name in infra_images_repository_name_overrides
-         else infra_images_item ] }}
-  loop: "{{ infra_images_selected }}"
-  loop_control:
-    loop_var: infra_images_item
-    label: "{{ infra_images_item.value.unit_name }}"
-
-- name: Apply the repository name overrides
-  ansible.builtin.set_fact:
-    infra_images_selected: "{{ infra_images_overridden | sort(attribute='key') }}"
+    infra_images_selected: "{{ infra_images_selected | sort(attribute='key') }}"
 
 - name: Confirm at least one image is defined
   ansible.builtin.assert:

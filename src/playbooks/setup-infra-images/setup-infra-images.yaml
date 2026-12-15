@@ -11,7 +11,7 @@
     - "../../vars/infra-registry-images.yml"
 
   tasks:
-    - name: Load vendor image overrides if present
+    - name: Load optional vendor extras and overrides if present
       ansible.builtin.include_vars: "{{ item }}"
       with_first_found:
         - files:

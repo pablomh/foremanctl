@@ -1,4 +1,18 @@
 ---
+- name: 'Inspect the provided custom server key to determine its algorithm'
+  community.crypto.openssl_privatekey_info:
+    path: "{{ certificates_custom_server_key }}"
+  register: _certificates_custom_key_info
+
+- name: 'Fail when the provided certificate algorithm differs from the requested one'
+  ansible.builtin.fail:
+    msg: >-
+      The provided --certificate-server-key uses {{ _certificates_custom_key_info.type }},
+      but --add-certificate-algorithm requested {{ certificates_primary_algorithm }}. Pass
+      --add-certificate-algorithm {{ _certificates_custom_key_info.type }} to match the
+      provided certificate.
+  when: _certificates_custom_key_info.type != certificates_primary_algorithm
+
 - name: Copy custom server key
   ansible.builtin.copy:
     src: "{{ certificates_custom_server_key }}"

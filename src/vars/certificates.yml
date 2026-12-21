@@ -2,16 +2,11 @@
 certificates_ca_directory: /var/lib/foremanctl/certs
 certificates_server_aliases: "{{ server_aliases | default([]) }}"
 _certificates_type: "{{ certificates_primary_algorithm | lower | regex_replace('^ml-dsa', 'mldsa') }}"
-ca_key: >-
-  {% if certificates_enabled_algorithms | length == 1 %}{{ certificates_ca_directory }}/private/ca.key
-  {%- else %}{{ certificates_ca_directory }}/private/{{ _certificates_type }}-ca.key{% endif %}
+_certificates_ca_name: "{{ 'ca' if certificates_enabled_algorithms | length == 1 else _certificates_type ~ '-ca' }}"
+ca_key: "{{ certificates_ca_directory }}/private/{{ _certificates_ca_name }}.key"
 internal_ca_bundle: "{{ certificates_ca_directory }}/certs/internal-ca-bundle.crt"
-ca_bundle: >-
-  {% if certificates_source == 'custom_server' %}{{ certificates_ca_directory }}/certs/ca-bundle.crt
-  {%- else %}{{ internal_ca_bundle }}{% endif %}
-ca_certificate: >-
-  {% if certificates_enabled_algorithms | length == 1 %}{{ certificates_ca_directory }}/certs/ca.crt
-  {%- else %}{{ certificates_ca_directory }}/certs/{{ _certificates_type }}-ca.crt{% endif %}
+ca_bundle: "{{ (certificates_ca_directory ~ '/certs/ca-bundle.crt') if certificates_source == 'custom_server' else internal_ca_bundle }}"
+ca_certificate: "{{ certificates_ca_directory }}/certs/{{ _certificates_ca_name }}.crt"
 server_certificate: "{{ certificates_ca_directory }}/certs/{{ ansible_facts['fqdn'] }}.crt"
 server_key: "{{ certificates_ca_directory }}/private/{{ ansible_facts['fqdn'] }}.key"
 server_ca_certificate: >-

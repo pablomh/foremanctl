@@ -110,9 +110,9 @@
       vars:
         _type: "{{ item | lower | regex_replace('^ml-dsa', 'mldsa') }}"
         cert_src: "{{ certificates_output_directory_certs }}/{{ ansible_facts['fqdn'] }}-{{ _type }}.crt"
-        ca_src: >-
-          {% if item == certificates_primary_algorithm and certificates_source == 'custom_server' %}{{ httpd_server_ca_certificate }}
-          {%- else %}{{ certificates_ca_directory_certs }}/{{ _type }}-ca.crt{% endif %}
+        _primary_custom_server: "{{ item == certificates_primary_algorithm and certificates_source == 'custom_server' }}"
+        _algorithm_ca_src: "{{ certificates_ca_directory_certs }}/{{ _type }}-ca.crt"
+        ca_src: "{{ httpd_server_ca_certificate if _primary_custom_server | bool else _algorithm_ca_src }}"
 
     - name: Deploy per-algorithm server certificate chains
       ansible.builtin.copy:

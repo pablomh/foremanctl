@@ -36,6 +36,8 @@ PLAYBOOK = """
       vars:
         certificates_ca_directory: "{directory}"
         certificates_hostname: "{hostname}"
+        certificates_hostnames:
+          - "{hostname}"
 """
 
 
@@ -103,7 +105,7 @@ def issue_certificates(directory, algorithm=None):
 
     command = [ansible_playbook, '-i', 'localhost,', str(playbook)]
     if algorithm is not None:
-        command.extend(['-e', json.dumps({'certificates_algorithms': [algorithm]})])
+        command.extend(['-e', json.dumps({'certificates_enabled_algorithms': [algorithm]})])
 
     environment = dict(os.environ, ANSIBLE_ROLES_PATH=ROLES_DIR)
     if os.path.isdir(COLLECTIONS_DIR):
@@ -121,7 +123,7 @@ def issue_certificates(directory, algorithm=None):
 
 @pytest.fixture(scope='module')
 def rsa_certificates(certificate_authority):
-    return issue_certificates(certificate_authority)
+    return issue_certificates(certificate_authority, 'RSA')
 
 
 @pytest.fixture(scope='module')

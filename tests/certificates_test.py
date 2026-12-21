@@ -54,8 +54,8 @@ def test_ca_bundle_contains_both_cas(server, certificates, custom_certificates):
     ca_info = certificate_info(server, certificates['ca_certificate'])
     server_ca_info = certificate_info(server, certificates['server_ca_certificate'])
 
-    expected_count = 1 + len(pem_certificates(server.file(certificates['server_ca_certificate']).content_string))
-    assert len(subjects) == expected_count, f"CA bundle should contain {expected_count} certificates, found {len(subjects)}"
+    minimum_count = 1 + len(pem_certificates(server.file(certificates['server_ca_certificate']).content_string))
+    assert len(subjects) >= minimum_count, f"CA bundle should contain at least {minimum_count} certificates, found {len(subjects)}"
     assert any(ca_info['subject'] in subject for subject in subjects), \
         f"Internal CA not found in bundle. Expected: {ca_info['subject']}, Found: {subjects}"
     assert any(server_ca_info['subject'] in subject for subject in subjects), \

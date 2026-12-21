@@ -16,15 +16,26 @@ certificates_hostname_extra_sans: {}
 certificates_internal_hostnames: "{{ certificates_hostname_extra_sans.keys() | list }}"
 certificates_client_certificate_excluded_hostnames:
   - candlepin
-certificates_algorithms: []
+certificates_client_hostnames: "{{ certificates_hostnames | default([]) }}"
+certificates_algorithms_record: "{{ certificates_ca_directory }}/algorithms.yaml"
+certificates_algorithms_to_add: []
+certificates_algorithms_to_remove: []
+certificates_algorithms_reset: false
+certificates_algorithm_choices:
+  - RSA
+  - ECC
+  - ML-DSA-87
 certificates_default_algorithms:
   - RSA
-certificates_enabled_algorithms: >-
-  {{ certificates_algorithms if certificates_algorithms | length > 0
-     else certificates_default_algorithms }}
+  - ML-DSA-87
+# Resolved from the recorded order plus this run's additions/removals in tasks/resolve_algorithms.yml.
+certificates_enabled_algorithms: "{{ certificates_default_algorithms }}"
 certificates_primary_algorithm: "{{ certificates_enabled_algorithms[0] }}"
+_certificates_primary_changed: false
 certificates_algorithm_rsa_size: 4096
 certificates_algorithm_ecc_curve: secp384r1
+# Internal-link client certs (foreman-proxy, iop-core-gateway), independent of the server algorithm list.
+certificates_client_algorithm_type: "{{ certificates_primary_algorithm }}"
 certificates_ca_validity_days: 7300
 certificates_validity_days: 7300
 certificates_renew: false

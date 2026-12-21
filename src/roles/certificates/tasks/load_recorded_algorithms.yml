@@ -1,0 +1,43 @@
+---
+- name: 'Clear the recorded certificate algorithm order'
+  ansible.builtin.set_fact:
+    _certificates_recorded_algorithms: []
+    _certificates_recorded_client_algorithm: ''
+
+- name: 'Check for the recorded certificate algorithm order'
+  ansible.builtin.stat:
+    path: "{{ certificates_algorithms_record }}"
+  register: _certificates_algorithms_record_stat
+
+# A reset must also recover from an unreadable or invalid record, so it skips it entirely.
+- name: 'Read the recorded certificate algorithm order'
+  when:
+    - _certificates_algorithms_record_stat.stat.exists
+    - not certificates_algorithms_reset
+  block:
+    - name: 'Read the recorded certificate algorithm order'
+      ansible.builtin.slurp:
+        src: "{{ certificates_algorithms_record }}"
+      register: _certificates_algorithms_record_content
+
+    - name: 'Parse the recorded certificate algorithm order'
+      ansible.builtin.set_fact:
+        _certificates_algorithms_record: "{{ _certificates_algorithms_record_content.content | b64decode | from_yaml }}"
+
+    - name: 'Validate the recorded certificate algorithm order'
+      ansible.builtin.assert:
+        that:
+          - _certificates_algorithms_record is mapping
+          - (_certificates_algorithms_record.certificates_enabled_algorithms | default([])) | type_debug == 'list'
+          - (_certificates_algorithms_record.certificates_enabled_algorithms | default([])) | length > 0
+          - (_certificates_algorithms_record.certificates_enabled_algorithms | default([])) | difference(certificates_algorithm_choices) | length == 0
+          - (_certificates_algorithms_record.certificates_client_algorithm_type | default('')) in ([''] + certificates_algorithm_choices)
+        fail_msg: >-
+          Invalid certificate algorithm record in {{ certificates_algorithms_record }}.
+          Pass --reset-certificate-algorithms to rebuild it from the defaults.
+        quiet: true
+
+    - name: 'Adopt the recorded certificate algorithm order'
+      ansible.builtin.set_fact:
+        _certificates_recorded_algorithms: "{{ _certificates_algorithms_record.certificates_enabled_algorithms }}"
+        _certificates_recorded_client_algorithm: "{{ _certificates_algorithms_record.certificates_client_algorithm_type | default('') }}"

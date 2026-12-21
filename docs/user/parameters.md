@@ -88,10 +88,12 @@ There are multiple use cases from the users perspective that dictate what parame
 
 | Parameter | Description |
 | ----------| ----------- |
-| `--add-certificate-algorithm` | Key algorithm of the generated certificates. Accepted values: `RSA`, `ECC` & `ML-DSA-87`. Defaults to `RSA`. Only one algorithm is supported at a time. |
-| `--remove-certificate-algorithm` | Remove an algorithm from the persisted certificate algorithm list. Accepted values: `RSA`, `ECC` & `ML-DSA-87`. |
+| `--add-certificate-algorithm` | Enable a key algorithm for the generated server certificates. May be specified multiple times to generate a certificate per algorithm (dual-cert); clients then negotiate whichever one their TLS stack supports. Additions are appended, so the first enabled algorithm is the primary one. Accepted values: `RSA`, `ECC` & `ML-DSA-87`. Defaults to `RSA` and `ML-DSA-87`. |
+| `--remove-certificate-algorithm` | Disable a key algorithm without changing the others. May be specified multiple times; the last enabled algorithm cannot be removed. Accepted values: `RSA`, `ECC` & `ML-DSA-87`. |
+| `--reset-certificate-algorithms` | Restore the default enabled algorithms (`RSA` and `ML-DSA-87`) before applying any additions and removals. |
 | `--certificate-algorithm-rsa-size` | Key size of the generated certificates. Only applies to RSA. Defaults to `4096`. |
 | `--certificate-algorithm-ecc-curve` | Elliptic curve of the generated certificates. Only applies to ECC. Defaults to `secp384r1`. |
+| `--certificate-client-algorithm` | Key algorithm for the independent client certificate used on internal links (foreman-proxy-to-Foreman, iop-core-gateway-to-Foreman), separate from `--add-certificate-algorithm`. Accepted values: `RSA`, `ECC` & `ML-DSA-87`. Defaults to the primary algorithm (`RSA` by default). |
 
 ##### Unmapped
 

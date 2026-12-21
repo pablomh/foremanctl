@@ -156,9 +156,10 @@ jobs:
         run: |
           ./foremanctl deploy \
             --certificate-source=${{ matrix.certificate_source }} \
+            ${{ matrix.box == 'centos/stream9' && '--remove-certificate-algorithm=ML-DSA-87 --certificate-client-algorithm=RSA' || '' }} \
             ${{ matrix.air_gapped == true && '--air-gapped' || '' }} \
             ${{ matrix.database == 'external' && '--database-mode=external --database-host=database.example.com --database-ssl-ca $(pwd)/.var/lib/foremanctl/db-ca.crt --database-ssl-mode verify-full' || '' }} \
-            ${{ matrix.certificate_source == 'custom_server' && '--certificate-server-certificate /root/custom-certificates/certs/quadlet.example.com.crt --certificate-server-key /root/custom-certificates/private/quadlet.example.com.key --certificate-server-ca-certificate /root/custom-certificates/certs/ca.crt' || '' }} \
+            ${{ matrix.certificate_source == 'custom_server' && '--certificate-server-certificate /root/custom-certificates/certs/quadlet.example.com.crt --certificate-server-key /root/custom-certificates/private/quadlet.example.com.key --certificate-server-ca-certificate /root/custom-certificates/certs/rsa-ca.crt' || '' }} \
             --initial-admin-password=changeme \
             --initial-organization "Foreman CI" \
             --initial-location "Internet" \
@@ -394,7 +395,9 @@ jobs:
           ./foremanctl migrate --apply
       - name: Run deployment
         run: |
-          ./foremanctl deploy
+          ./foremanctl deploy \
+            --remove-certificate-algorithm=ML-DSA-87 \
+            --certificate-client-algorithm=RSA
       - name: Run tests
         run: |
           ./forge test --pytest-args="--featureset=migration"
@@ -465,6 +468,13 @@ jobs:
             certificate_algorithm: ML-DSA-87
             security: none
             box: centos/stream10
+          # Multi-scheme (dual-cert): certificates_enabled_algorithms has more than
+          # one entry, exercising the per-algorithm CA/cert/secret code paths that
+          # the single-algorithm legs above never touch.
+          - certificate_source: default
+            certificate_algorithm: "RSA ML-DSA-87"
+            security: none
+            box: centos/stream10
     env:
       FOREMANCTL_BASE_BOX: ${{ matrix.box }}
       FOREMANCTL_QUADLET_MEMORY: 11264
@@ -508,10 +518,15 @@ jobs:
           ./forge custom-certs --intermediate-ca --hostname proxy.example.com
       - name: Deploy Katello on quadlet
         run: |
+          # Client algorithm follows the primary algorithm (RSA by default); pin it for stream9 legs
           ./foremanctl deploy \
             --certificate-source=${{ matrix.certificate_source }} \
-            --add-certificate-algorithm=${{ matrix.certificate_algorithm }} \
-            ${{ matrix.certificate_source == 'custom_server' && '--certificate-server-certificate /root/custom-certificates/certs/quadlet.example.com.crt --certificate-server-key /root/custom-certificates/private/quadlet.example.com.key --certificate-server-ca-certificate /root/custom-certificates/certs/ca.crt' || '' }} \
+            $(case "${{ matrix.certificate_algorithm }}" in
+                RSA) echo -n "--remove-certificate-algorithm=ML-DSA-87 " ;;
+                ML-DSA-87) echo -n "--remove-certificate-algorithm=RSA " ;;
+              esac) \
+            --certificate-client-algorithm=$(echo "${{ matrix.certificate_algorithm }}" | awk '{print $1}') \
+            ${{ matrix.certificate_source == 'custom_server' && '--certificate-server-certificate /root/custom-certificates/certs/quadlet.example.com.crt --certificate-server-key /root/custom-certificates/private/quadlet.example.com.key --certificate-server-ca-certificate /root/custom-certificates/certs/rsa-ca.crt' || '' }} \
             --initial-admin-password=changeme \
             --tuning development \
             --add-feature foreman-proxy
@@ -525,9 +540,12 @@ jobs:
       - name: Fetch auth bundle from quadlet
         run: |
           ./forge fetch-bundle proxy.example.com
-      - name: Remove old parameters, but keep certificates_source for tests
+      - name: Remove old parameters, but keep certificate settings for tests
         run: |
-          echo "certificates_source: ${{ matrix.certificate_source }}" > .var/lib/foremanctl/parameters.yaml
+          {
+            echo "certificates_source: ${{ matrix.certificate_source }}"
+            echo "certificates_client_algorithm_type: $(echo "${{ matrix.certificate_algorithm }}" | awk '{print $1}')"
+          } > .var/lib/foremanctl/parameters.yaml
       - name: Deploy content proxy
         run: |
           ./foremanctl deploy-proxy \

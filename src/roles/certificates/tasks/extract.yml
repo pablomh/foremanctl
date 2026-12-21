@@ -24,6 +24,7 @@
     src: "{{ auth_bundle }}"
     dest: "{{ certificates_oauth_directory | dirname }}"
     exclude:
+      - algorithms.yaml
       - certs
       - certs/*
       - private

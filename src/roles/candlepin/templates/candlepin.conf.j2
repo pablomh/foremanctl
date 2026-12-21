@@ -16,7 +16,11 @@ module.config.adapter_module=org.candlepin.katello.KatelloModule
 candlepin.ca_key=/etc/candlepin/certs/candlepin-{{ _candlepin_algorithms[_candlepin_legacy_algorithm].file_suffix }}-ca.key
 candlepin.ca_cert=/etc/candlepin/certs/candlepin-{{ _candlepin_algorithms[_candlepin_legacy_algorithm].file_suffix }}-ca.crt
 
-candlepin.crypto.schemes={{ certificates_enabled_algorithms | map('extract', _candlepin_algorithms) | map(attribute='scheme_id') | list | join(',') }}
+{% set _candlepin_scheme_order = (certificates_enabled_algorithms | select('match', '^ML-DSA') | list)
+                                 + (certificates_enabled_algorithms | reject('match', '^ML-DSA') | list) %}
+# Candlepin picks the first scheme the consumer advertised support for, so list PQ first;
+# legacy clients never consult this list and keep using default_scheme.
+candlepin.crypto.schemes={{ _candlepin_scheme_order | map('extract', _candlepin_algorithms) | map(attribute='scheme_id') | list | join(',') }}
 candlepin.crypto.default_scheme=legacy
 
 {% for algorithm in certificates_enabled_algorithms %}

@@ -195,15 +195,33 @@ Defaults: both are 7300 days (about 20 years).
 
 ### Key algorithm
 
-`--add-certificate-algorithm` may be specified more than once (default: `RSA` and `ML-DSA-87`). Each algorithm gets its own CA and its own server certificate per hostname, so Apache/Candlepin/the IOP gateway can present a dual-cert handshake and clients negotiate whichever algorithm their TLS stack supports. With exactly one algorithm enabled, foremanctl falls back to the original single-CA, flat-filename layout (see [Certificate Locations](#certificate-locations)).
+The default enabled algorithms are `RSA` and `ML-DSA-87`. Each algorithm gets its own CA and its own server certificate per hostname, so Apache/Candlepin/the IOP gateway can present a dual-cert handshake and clients negotiate whichever algorithm their TLS stack supports. With exactly one algorithm enabled, foremanctl falls back to the original single-CA, flat-filename layout (see [Certificate Locations](#certificate-locations)).
 
-The first entry in `--add-certificate-algorithm` is the **primary algorithm** (`certificates_primary_algorithm`): it's the one used for the custom-server certificate check, the CA-key-mismatch guard, and as the "legacy" Candlepin crypto scheme when RSA isn't one of the enabled algorithms.
+`--add-certificate-algorithm` and `--remove-certificate-algorithm` are repeatable and edit the enabled list in place. `--reset-certificate-algorithms` restores the defaults; when combined with additions and removals, the reset is applied first, then the removals, then the additions, regardless of the order the flags are given. A reset also recovers from a missing or corrupt recorded algorithm list. Without a reset, foremanctl starts from the order recorded by the existing deployment and falls back to the defaults on a fresh installation.
 
-Only one algorithm (the primary) is used at a time. `certificates_algorithms` is a list purely for forwards compatibility with planned dual-certificate support. Specifying more than one algorithm makes the deploy fail.
+The first entry of the enabled list is the **primary algorithm** (`certificates_primary_algorithm`): it signs the flat server and client certificates and is the one used for the custom-server certificate check, the CA-key-mismatch guard, and as the "legacy" Candlepin crypto scheme when RSA isn't enabled. Additions are appended, so an algorithm added to an existing deployment becomes the last entry.
+
+To change the primary algorithm while keeping both enabled, remove it in one deployment and add it back in the next:
+
+```bash
+foremanctl deploy --remove-certificate-algorithm=RSA   # enabled order is now ML-DSA-87
+foremanctl deploy --add-certificate-algorithm=RSA      # enabled order is now ML-DSA-87, RSA
+```
+
+Adding and removing the same algorithm in one deployment is rejected for that reason.
+
+> [!WARNING]
+> Removing an algorithm stops serving it immediately: any client whose TLS stack does not support one of
+> the remaining algorithms fails the handshake before it can register or sync content. For example, an
+> ML-DSA-87-only deployment rejects RHEL 8 clients outright, and RHEL 9 clients unless their OpenSSL build
+> supports ML-DSA (3.5 or later) and the `DEFAULT:PQ` crypto policy is set. CA and certificate files for
+> removed algorithms are kept on disk.
 
 | CLI flag | Ansible variable | What it controls |
 | -------- | ---------------- | ---------------- |
-| `--add-certificate-algorithm` | `certificates_algorithms` | Key algorithm(s): `RSA`, `ECC` or `ML-DSA-87`, repeatable. Defaults to `RSA` and `ML-DSA-87`. |
+| `--add-certificate-algorithm` | `certificates_algorithms_to_add` | Enable a key algorithm (`RSA`, `ECC`, `ML-DSA-87`), repeatable; appended to the enabled list |
+| `--remove-certificate-algorithm` | `certificates_algorithms_to_remove` | Disable a key algorithm, repeatable; the last enabled algorithm cannot be removed |
+| `--reset-certificate-algorithms` | `certificates_algorithms_reset` | Restore the defaults (`RSA`, `ML-DSA-87`) before applying additions and removals |
 | `--certificate-algorithm-rsa-size` | `certificates_algorithm_rsa_size` | Key size, RSA only (default 4096) |
 | `--certificate-algorithm-ecc-curve` | `certificates_algorithm_ecc_curve` | Elliptic curve, ECC only (default `secp384r1`) |
 | `--certificate-client-algorithm` | `certificates_client_algorithm_type` | Key algorithm for the independent client certificate used on internal links (foreman-proxy-to-Foreman, iop-core-gateway-to-Foreman). Independent of `--add-certificate-algorithm`. Defaults to the primary algorithm (`RSA` by default). |
@@ -212,11 +230,12 @@ Only one algorithm (the primary) is used at a time. `certificates_algorithms` is
 # Default: dual-cert with RSA and ML-DSA-87
 foremanctl deploy
 
-# Single algorithm: ECC only, on a non-default curve
-foremanctl deploy --add-certificate-algorithm=ECC --certificate-algorithm-ecc-curve=secp521r1
+# Single algorithm: ML-DSA-87 only
+foremanctl deploy --remove-certificate-algorithm=RSA
 
-# Dual-cert with RSA and ECC instead of the default pair
-foremanctl deploy --add-certificate-algorithm=RSA --add-certificate-algorithm=ECC
+# Single algorithm: ECC only, on a non-default curve
+foremanctl deploy --remove-certificate-algorithm=RSA --remove-certificate-algorithm=ML-DSA-87 \
+  --add-certificate-algorithm=ECC --certificate-algorithm-ecc-curve=secp521r1
 ```
 
 Server and client (leaf) certificates with non-RSA keys only carry the `digitalSignature` key usage, because those keys cannot perform key encipherment. RSA leaf certificates keep both `digitalSignature` and `keyEncipherment`. The CA certificate is signed for `keyCertSign`, `cRLSign` and `digitalSignature` regardless of the algorithm, since those usages do not depend on key encipherment.
@@ -224,7 +243,7 @@ Server and client (leaf) certificates with non-RSA keys only carry the `digitalS
 > [!NOTE]
 > ML-DSA algorithms need `community.crypto` 3.3.0 to generate the keys and `python-cryptography` 49.0.0 to sign certificates and CSRs with them. CentOS Stream 10 ships a suitable `python-cryptography`; CentOS Stream 9 ships 36.0.1, on which selecting an ML-DSA algorithm fails at key generation.
 
-Changing `--add-certificate-algorithm` on an existing deployment re-issues the server and client (leaf) certificates automatically: their keys are regenerated with the new algorithm and re-signed by the matching CA, no `--certificate-renew` needed. Existing CAs are never changed silently; adding a new algorithm generates a new CA for it alongside the existing ones. If an already-enabled algorithm's CA key no longer matches what was requested (single-algorithm mode only), the deploy fails and asks you to pass `--certificate-ca-renew`, which reissues the CA and every certificate it signed with the new algorithm.
+Changing the enabled algorithms on an existing deployment re-issues the affected server and client (leaf) certificates automatically: their keys are regenerated and signed by the matching CA, no `--certificate-renew` needed. When the primary algorithm changes, the flat server and client certificates are reissued under the new primary CA. Existing CAs are never changed silently; adding an algorithm generates a new CA for it, and removing one stops serving it (its CA and certificate files stay on disk). If an already-enabled algorithm's CA key no longer matches what was requested (single-algorithm mode only), the deploy fails and asks you to pass `--certificate-ca-renew`, which reissues the CA and every certificate it signed with the new algorithm.
 
 ### Renewing certificates
 

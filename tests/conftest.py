@@ -175,19 +175,24 @@ def client_fqdn(client):
 
 
 @pytest.fixture(scope="module")
-def certificates(server_fqdn, obsah_params):
+def certificates(server, server_fqdn, obsah_params):
     env = Environment(loader=FileSystemLoader("."), autoescape=select_autoescape())
     env.filters.update(CoreFilterModule().filters())
     template = env.get_template("./src/vars/certificates.yml")
     # certificates_enabled_algorithms/_primary_algorithm/_client_algorithm_type/_source are
-    # normally resolved by the certificates role defaults; mirror that here from whatever was
-    # actually passed on the CLI.
-    enabled_algorithms = obsah_params.get('certificates_algorithms') or ['RSA', 'ML-DSA-87']
+    # resolved by the certificates role; mirror that here from what the deployment recorded.
+    record = {}
+    record_file = server.file('/var/lib/foremanctl/certs/algorithms.yaml')
+    if record_file.exists:
+        record = yaml.safe_load(record_file.content_string) or {}
+    enabled_algorithms = record.get('certificates_enabled_algorithms') or ['RSA', 'ML-DSA-87']
     context = {
         'ansible_facts': {'fqdn': server_fqdn},
         'certificates_enabled_algorithms': enabled_algorithms,
         'certificates_primary_algorithm': enabled_algorithms[0],
-        'certificates_client_algorithm_type': obsah_params.get('certificates_client_algorithm_type', 'RSA'),
+        'certificates_client_algorithm_type': record.get(
+            'certificates_client_algorithm_type',
+            obsah_params.get('certificates_client_algorithm_type', 'RSA')),
         'certificates_source': obsah_params.get('certificates_source', 'default'),
     }
     # we have vars that refer to other vars up to three levels deep, so render four times

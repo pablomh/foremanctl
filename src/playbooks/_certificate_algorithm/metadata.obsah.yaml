@@ -1,18 +1,31 @@
 ---
 variables:
-  certificates_algorithms:
-    help: Algorithm used for the private keys of the generated certificates. Changing it on an existing deployment requires --certificate-ca-renew.
+  certificates_algorithms_reset:
+    help: >-
+      Reset the enabled certificate algorithms to RSA and ML-DSA-87 before applying additions and
+      removals. Algorithms outside the defaults are dropped; their CA files are kept on disk.
+    parameter: --reset-certificate-algorithms
+    action: store_true
+    persist: false
+  certificates_algorithms_to_add:
+    help: >-
+      Enable a certificate key algorithm without changing the other enabled algorithms. May be
+      specified multiple times; additions are appended, so the first enabled algorithm is the primary
+      one and signs the flat server and client certificates.
     parameter: --add-certificate-algorithm
     action: append_unique
+    persist: false
     choices:
       - RSA
       - ECC
       - ML-DSA-87
-  remove_certificates_algorithms:
-    help: Remove an algorithm from the persisted certificate algorithm list. Changing it on an existing deployment requires --certificate-ca-renew.
+  certificates_algorithms_to_remove:
+    help: >-
+      Disable a certificate key algorithm without changing the other enabled algorithms. May be
+      specified multiple times. The last enabled algorithm cannot be removed.
     parameter: --remove-certificate-algorithm
-    action: remove
-    dest: certificates_algorithms
+    action: append_unique
+    persist: false
     choices:
       - RSA
       - ECC

@@ -154,6 +154,39 @@ def available_foreman_proxy_plugins(_value):
     return compact_list(plugins)
 
 
+CERTIFICATE_ALGORITHMS = ('RSA', 'ECC', 'ML-DSA-87')
+
+
+def update_certificate_algorithms(current, additions, removals, allowed=None):
+    """Apply this run's additions and removals to the enabled algorithm order.
+
+    The first entry is the primary algorithm, so the configured order is
+    preserved; additions are appended in the order they were given.
+    """
+    supported = tuple(allowed or CERTIFICATE_ALGORITHMS)
+    for label, algorithms in (
+            ('Enabled certificate algorithms', current),
+            ('Certificate algorithm additions', additions),
+            ('Certificate algorithm removals', removals)):
+        if not isinstance(algorithms, list) or not all(isinstance(a, str) for a in algorithms):
+            raise ValueError('{0} must be a list of algorithm names'.format(label))
+        unknown = set(algorithms) - set(supported)
+        if unknown:
+            raise ValueError('{0} contain unsupported algorithms: {1}'.format(
+                label, ', '.join(sorted(unknown))))
+    conflicts = set(additions) & set(removals)
+    if conflicts:
+        raise ValueError(
+            'Cannot add and remove the same certificate algorithm in one deployment: {0}. '
+            'To change the primary algorithm, remove it in one deployment and add it in the next.'.format(
+                ', '.join(sorted(conflicts))))
+    result = [algorithm for algorithm in current if algorithm not in removals]
+    result.extend(algorithm for algorithm in additions if algorithm not in result)
+    if not result:
+        raise ValueError('At least one certificate algorithm is required')
+    return result
+
+
 def has_feature(features, feature):
     """Check if a feature is enabled - exact match, prefix (feature/), or as a transitive dependency."""
     return (feature in features
@@ -188,6 +221,7 @@ class FilterModule(object):
             'invalid_features': invalid_features,
             'conflicting_features': conflicting_features,
             'has_feature': has_feature,
+            'update_certificate_algorithms': update_certificate_algorithms,
             'loopback_addresses': loopback_addresses,
             'databases_for_features': databases_for_features,
             'to_postgresql_databases': to_postgresql_databases,

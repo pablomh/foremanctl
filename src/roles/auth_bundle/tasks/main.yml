@@ -159,11 +159,12 @@
         dest: "{{ auth_bundle_build_directory.path }}/certs/oauth/foreman-oauth-consumer-secret"
         mode: '0440'
 
-    - name: Record the enabled algorithm order for consumers
+    - name: Copy the recorded certificate algorithm order for consumers
       # Proxies adopt this ordered list verbatim; tar member order would not preserve it.
       ansible.builtin.copy:
-        content: "{{ {'certificates_enabled_algorithms': certificates_enabled_algorithms} | to_nice_yaml }}"
+        src: "{{ certificates_ca_directory }}/algorithms.yaml"
         dest: "{{ auth_bundle_build_directory.path }}/certs/algorithms.yaml"
+        remote_src: true
         mode: '0444'
 
     - name: Create tarball

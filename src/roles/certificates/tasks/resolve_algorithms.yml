@@ -1,0 +1,89 @@
+---
+- name: 'Load the recorded certificate algorithm order'
+  ansible.builtin.include_tasks: load_recorded_algorithms.yml
+
+- name: 'Find the existing per-algorithm CA certificates'
+  ansible.builtin.find:
+    paths: "{{ certificates_ca_directory_certs }}"
+    patterns: '*-ca.crt'
+    file_type: file
+  register: _certificates_typed_ca_files
+
+- name: 'Check for the existing flat server certificate'
+  vars:
+    _certificates_server_hostname: "{{ certificates_hostname | default(ansible_facts['fqdn']) }}"
+  ansible.builtin.stat:
+    path: "{{ certificates_ca_directory_certs }}/{{ _certificates_server_hostname }}.crt"
+  register: _certificates_flat_server_cert
+
+- name: 'Inspect the existing flat server certificate'
+  vars:
+    _certificates_server_hostname: "{{ certificates_hostname | default(ansible_facts['fqdn']) }}"
+  community.crypto.x509_certificate_info:
+    path: "{{ certificates_ca_directory_certs }}/{{ _certificates_server_hostname }}.crt"
+  register: _certificates_flat_server_info
+  when: _certificates_flat_server_cert.stat.exists
+
+- name: 'Check for the existing flat CA certificate'
+  ansible.builtin.stat:
+    path: "{{ certificates_ca_directory_certs }}/ca.crt"
+  register: _certificates_flat_ca_cert
+
+- name: 'Inspect the existing flat CA certificate'
+  community.crypto.x509_certificate_info:
+    path: "{{ certificates_ca_directory_certs }}/ca.crt"
+  register: _certificates_flat_ca_info
+  when:
+    - not _certificates_flat_server_cert.stat.exists
+    - _certificates_flat_ca_cert.stat.exists
+
+- name: 'Derive the existing certificate algorithm order'
+  vars:
+    _certificates_algorithm_type_names: >-
+      {{ dict(certificates_algorithm_choices | map('lower') | map('regex_replace', '^ml-dsa', 'mldsa')
+              | zip(certificates_algorithm_choices)) }}
+    _certificates_present_names: >-
+      {{ _certificates_typed_ca_files.files | map(attribute='path') | map('basename')
+         | map('regex_replace', '-ca\.crt$', '')
+         | unique | select('in', _certificates_algorithm_type_names.keys() | list)
+         | map('extract', _certificates_algorithm_type_names) | list }}
+    _certificates_inspected_primary: >-
+      {{ _certificates_flat_server_info.public_key_type
+         | default(_certificates_flat_ca_info.public_key_type | default('')) }}
+    # A typed CA copy exists for single-scheme installs too, so the flat certificate decides the order.
+    _certificates_present_primary: >-
+      {{ _certificates_inspected_primary if _certificates_inspected_primary in _certificates_present_names
+         else ('RSA' if 'RSA' in _certificates_present_names
+               else (_certificates_present_names[0] | default(''))) }}
+  ansible.builtin.set_fact:
+    _certificates_existing_algorithms: >-
+      {{ ([_certificates_present_primary]
+          + (certificates_algorithm_choices | reject('equalto', _certificates_present_primary) | list))
+         | select('in', _certificates_present_names) | list }}
+    _certificates_previous_primary: >-
+      {{ _certificates_recorded_algorithms[0] | default(_certificates_present_primary) }}
+
+- name: 'Resolve the enabled certificate algorithm order'
+  vars:
+    _certificates_algorithm_baseline: >-
+      {{ certificates_default_algorithms if certificates_algorithms_reset
+         else (_certificates_recorded_algorithms if _certificates_recorded_algorithms | length > 0
+               else (_certificates_existing_algorithms if _certificates_existing_algorithms | length > 0
+                     else certificates_default_algorithms)) }}
+  ansible.builtin.set_fact:
+    certificates_enabled_algorithms: >-
+      {{ _certificates_algorithm_baseline
+         | update_certificate_algorithms(certificates_algorithms_to_add,
+                                         certificates_algorithms_to_remove,
+                                         certificates_algorithm_choices) }}
+
+- name: 'Note a change of the primary certificate algorithm'
+  ansible.builtin.set_fact:
+    _certificates_primary_changed: >-
+      {{ _certificates_previous_primary | length > 0
+         and _certificates_previous_primary != certificates_enabled_algorithms[0] }}
+
+- name: 'Adopt the recorded client certificate algorithm'
+  when: _certificates_recorded_client_algorithm | length > 0
+  ansible.builtin.set_fact:
+    certificates_client_algorithm_type: "{{ _certificates_recorded_client_algorithm }}"

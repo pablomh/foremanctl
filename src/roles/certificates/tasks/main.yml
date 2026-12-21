@@ -1,73 +1,9 @@
 ---
-- name: 'Validate RSA key size'
-  ansible.builtin.assert:
-    that:
-      - certificates_algorithm_rsa_size | string is match('^[0-9]+$')
-      - certificates_algorithm_rsa_size | int >= 2048
-    fail_msg: >-
-      The RSA key size must be an integer >= 2048, got: {{ certificates_algorithm_rsa_size }}
-    quiet: true
-  when: certificates_primary_algorithm == 'RSA'
-
-- name: 'Adopt the enabled algorithm order recorded by a previously consumed bundle'
-  ansible.builtin.include_tasks: adopt_algorithm_order.yml
-
 - name: 'Install crypto dependencies'
   ansible.builtin.package:
     name:
       - python3-cryptography
     state: present
-
-- name: 'Check ML-DSA crypto capabilities'
-  when: _certificates_ml_dsa_algorithms | length > 0
-  vars:
-    # certificates_client_algorithm_type is independent of the server algorithms and must be gated too.
-    _certificates_ml_dsa_algorithms: >-
-      {{ (certificates_enabled_algorithms + [certificates_client_algorithm_type])
-         | unique | select('match', '^ML-DSA') | list }}
-  block:
-    - name: 'Detect community.crypto collection version'
-      ansible.builtin.set_fact:
-        certificates_community_crypto_version: "{{ lookup('community.general.collection_version', 'community.crypto') }}"
-
-    - name: 'Require community.crypto 3.3.0 or later for ML-DSA certificates'
-      ansible.builtin.assert:
-        that:
-          - certificates_community_crypto_version is not none
-          - certificates_community_crypto_version != '*'
-          - certificates_community_crypto_version is version('3.3.0', '>=')
-        fail_msg: >-
-          ML-DSA certificates require community.crypto >= 3.3.0;
-          detected version: {{ certificates_community_crypto_version
-            if certificates_community_crypto_version is not none else 'unavailable' }}.
-        quiet: true
-
-    - name: 'Gather crypto capabilities'
-      community.crypto.crypto_info:
-      register: certificates_crypto_info
-      check_mode: false
-
-    - name: 'Require python-cryptography 49.0.0 or later for ML-DSA certificates'
-      ansible.builtin.assert:
-        that:
-          - certificates_crypto_info.python_cryptography_installed is true
-          - certificates_crypto_info.python_cryptography_capabilities.version is version('49.0.0', '>=')
-        fail_msg: >-
-          ML-DSA certificates require python-cryptography >= 49.0.0;
-          detected version: {{ certificates_crypto_info.python_cryptography_capabilities.version
-            if certificates_crypto_info.python_cryptography_installed | default(false) else 'unavailable' }}.
-        quiet: true
-
-    - name: 'Require OpenSSL 3.5 or later for ML-DSA certificates'
-      ansible.builtin.assert:
-        that:
-          - certificates_crypto_info.openssl_present is true
-          - certificates_crypto_info.openssl.version is version('3.5', '>=')
-        fail_msg: >-
-          ML-DSA certificates require OpenSSL >= 3.5;
-          detected version: {{ certificates_crypto_info.openssl.version
-            if certificates_crypto_info.openssl_present | default(false) else 'unavailable' }}.
-        quiet: true
 
 - name: 'Create base directory'
   ansible.builtin.file:
@@ -122,6 +58,25 @@
     - "{{ certificates_output_directory_keys }}/localhost-client.key"
     - "{{ certificates_output_directory_requests }}/localhost-client.csr"
 
+- name: Extract proxy auth bundle
+  ansible.builtin.include_tasks: extract.yml
+  when:
+    - auth_bundle is defined
+    - not certificates_generate
+
+- name: 'Resolve the enabled certificate algorithm order'
+  ansible.builtin.include_tasks: resolve_algorithms.yml
+
+- name: 'Require at least one certificate algorithm'
+  ansible.builtin.assert:
+    that:
+      - certificates_enabled_algorithms | length > 0
+    fail_msg: >-
+      No certificate algorithm is enabled. Add one with --add-certificate-algorithm or pass
+      --reset-certificate-algorithms to restore the defaults
+      ({{ certificates_algorithm_choices | join(', ') }}).
+    quiet: true
+
 - name: 'Require the client certificate algorithm to have a CA in multi-scheme mode'
   ansible.builtin.assert:
     that: certificates_client_algorithm_type in certificates_enabled_algorithms
@@ -132,6 +87,67 @@
       or change --certificate-client-algorithm to match.
     quiet: true
   when: certificates_enabled_algorithms | length > 1
+
+- name: 'Validate RSA key size'
+  ansible.builtin.assert:
+    that:
+      - certificates_algorithm_rsa_size | string is match('^[0-9]+$')
+      - certificates_algorithm_rsa_size | int >= 2048
+    fail_msg: >-
+      The RSA key size must be an integer >= 2048, got: {{ certificates_algorithm_rsa_size }}
+    quiet: true
+  when: certificates_primary_algorithm == 'RSA'
+
+- name: 'Check ML-DSA crypto capabilities'
+  when: _certificates_ml_dsa_algorithms | length > 0
+  vars:
+    # certificates_client_algorithm_type is independent of the server algorithms and must be gated too.
+    _certificates_ml_dsa_algorithms: >-
+      {{ (certificates_enabled_algorithms + [certificates_client_algorithm_type])
+         | unique | select('match', '^ML-DSA') | list }}
+  block:
+    - name: 'Detect community.crypto collection version'
+      ansible.builtin.set_fact:
+        certificates_community_crypto_version: "{{ lookup('community.general.collection_version', 'community.crypto') }}"
+
+    - name: 'Require community.crypto 3.3.0 or later for ML-DSA certificates'
+      ansible.builtin.assert:
+        that:
+          - certificates_community_crypto_version is not none
+          - certificates_community_crypto_version != '*'
+          - certificates_community_crypto_version is version('3.3.0', '>=')
+        fail_msg: >-
+          ML-DSA certificates require community.crypto >= 3.3.0;
+          detected version: {{ certificates_community_crypto_version
+            if certificates_community_crypto_version is not none else 'unavailable' }}.
+        quiet: true
+
+    - name: 'Gather crypto capabilities'
+      community.crypto.crypto_info:
+      register: certificates_crypto_info
+      check_mode: false
+
+    - name: 'Require python-cryptography 49.0.0 or later for ML-DSA certificates'
+      ansible.builtin.assert:
+        that:
+          - certificates_crypto_info.python_cryptography_installed is true
+          - certificates_crypto_info.python_cryptography_capabilities.version is version('49.0.0', '>=')
+        fail_msg: >-
+          ML-DSA certificates require python-cryptography >= 49.0.0;
+          detected version: {{ certificates_crypto_info.python_cryptography_capabilities.version
+            if certificates_crypto_info.python_cryptography_installed | default(false) else 'unavailable' }}.
+        quiet: true
+
+    - name: 'Require OpenSSL 3.5 or later for ML-DSA certificates'
+      ansible.builtin.assert:
+        that:
+          - certificates_crypto_info.openssl_present is true
+          - certificates_crypto_info.openssl.version is version('3.5', '>=')
+        fail_msg: >-
+          ML-DSA certificates require OpenSSL >= 3.5;
+          detected version: {{ certificates_crypto_info.openssl.version
+            if certificates_crypto_info.openssl_present | default(false) else 'unavailable' }}.
+        quiet: true
 
 - name: 'Generate certificates'
   when:
@@ -168,10 +184,20 @@
       when:
         - certificates_source == 'custom_server'
 
-- name: 'Consume certs'
-  when:
-    - auth_bundle is defined
-    - not certificates_generate
-  block:
-    - name: Extract proxy auth bundle
-      ansible.builtin.include_tasks: extract.yml
+    - name: 'Find the generated CA certificates'
+      ansible.builtin.find:
+        paths: "{{ certificates_ca_directory_certs }}"
+        patterns:
+          - 'ca.crt'
+          - '*-ca.crt'
+        file_type: file
+      register: _certificates_generated_ca_files
+
+    - name: 'Record the enabled certificate algorithm order'
+      when: _certificates_generated_ca_files.matched > 0
+      ansible.builtin.copy:
+        content: >-
+          {{ {'certificates_enabled_algorithms': certificates_enabled_algorithms,
+              'certificates_client_algorithm_type': certificates_client_algorithm_type} | to_nice_yaml }}
+        dest: "{{ certificates_algorithms_record }}"
+        mode: '0444'

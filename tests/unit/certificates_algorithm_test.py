@@ -12,6 +12,7 @@ ROLE_DIR = os.path.abspath(os.path.join(TEST_DIR, '..', '..', 'src', 'roles', 'c
 DEFAULTS_FILE = os.path.join(ROLE_DIR, 'defaults', 'main.yml')
 VARS_DIR = os.path.join(ROLE_DIR, 'vars')
 EXTRACT_FILE = os.path.join(ROLE_DIR, 'tasks', 'extract.yml')
+RESOLVE_FILE = os.path.join(ROLE_DIR, 'tasks', 'resolve_algorithms.yml')
 
 PLAYBOOK = """
 - hosts: localhost
@@ -42,11 +43,15 @@ def resolve_algorithm(tmp_path, algorithm=None):
     playbook = tmp_path / 'playbook.yml'
     playbook.write_text(PLAYBOOK.format(defaults=DEFAULTS_FILE, vars_dir=VARS_DIR, output=output))
 
+    environment = dict(os.environ)
+    environment['ANSIBLE_FILTER_PLUGINS'] = os.path.abspath(
+        os.path.join(TEST_DIR, '..', '..', 'src', 'filter_plugins'))
+
     command = [ansible_playbook, '-i', 'localhost,', str(playbook)]
     if algorithm is not None:
-        command.extend(['-e', json.dumps({'certificates_algorithms': [algorithm]})])
+        command.extend(['-e', json.dumps({'certificates_enabled_algorithms': [algorithm]})])
 
-    result = subprocess.run(command, text=True, capture_output=True)
+    result = subprocess.run(command, text=True, capture_output=True, env=environment)
     assert result.returncode == 0, result.stdout
 
     return json.loads(output.read_text())
@@ -109,9 +114,13 @@ def test_client_algorithm_defaults_to_primary(tmp_path):
         mode: '0644'
 """.format(defaults=DEFAULTS_FILE, output=output))
 
+    environment = dict(os.environ)
+    environment['ANSIBLE_FILTER_PLUGINS'] = os.path.abspath(
+        os.path.join(TEST_DIR, '..', '..', 'src', 'filter_plugins'))
+
     command = [ansible_playbook, '-i', 'localhost,', str(playbook),
-               '-e', json.dumps({'certificates_algorithms': ['ML-DSA-87', 'RSA']})]
-    result = subprocess.run(command, text=True, capture_output=True)
+               '-e', json.dumps({'certificates_enabled_algorithms': ['ML-DSA-87', 'RSA']})]
+    result = subprocess.run(command, text=True, capture_output=True, env=environment)
     assert result.returncode == 0, result.stdout + result.stderr
 
     resolved = json.loads(output.read_text())
@@ -129,6 +138,8 @@ EXTRACT_PLAYBOOK = """
         file: "{defaults}"
     - name: Extract bundle and adopt the recorded algorithm order
       ansible.builtin.include_tasks: "{extract}"
+    - name: Resolve the enabled algorithm order
+      ansible.builtin.include_tasks: "{resolve}"
     - name: Write resolved algorithms
       ansible.builtin.copy:
         content: "{{{{ {{'enabled': certificates_enabled_algorithms}} | to_json }}}}"
@@ -175,15 +186,20 @@ def adopt_enabled_algorithms(tmp_path, enabled_order):
     ca_dir.mkdir()
     output = tmp_path / 'enabled.json'
     playbook = tmp_path / 'extract_playbook.yml'
-    playbook.write_text(EXTRACT_PLAYBOOK.format(defaults=DEFAULTS_FILE, extract=EXTRACT_FILE, output=output))
+    playbook.write_text(EXTRACT_PLAYBOOK.format(
+        defaults=DEFAULTS_FILE, extract=EXTRACT_FILE, resolve=RESOLVE_FILE, output=output))
 
     extra = {
         'auth_bundle': str(bundle),
         'certificates_ca_directory': str(ca_dir),
         'certificates_oauth_directory': str(ca_dir / 'oauth'),
+        'certificates_hostname': 'proxy.example.com',
     }
+    environment = dict(os.environ)
+    environment['ANSIBLE_FILTER_PLUGINS'] = os.path.abspath(
+        os.path.join(TEST_DIR, '..', '..', 'src', 'filter_plugins'))
     command = [ansible_playbook, '-i', 'localhost,', str(playbook), '-e', json.dumps(extra)]
-    result = subprocess.run(command, text=True, capture_output=True)
+    result = subprocess.run(command, text=True, capture_output=True, env=environment)
     assert result.returncode == 0, result.stdout + result.stderr
 
     return json.loads(output.read_text())['enabled']

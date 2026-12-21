@@ -75,8 +75,8 @@
     - name: 'Fail when the requested algorithm differs from the existing CA key'
       ansible.builtin.fail:
         msg: >-
-          The existing CA key uses {{ _certificates_ca_key_info.type }}, but
-          --add-certificate-algorithm requested {{ certificates_primary_algorithm }}. Changing
+          The existing CA key uses {{ _certificates_ca_key_info.type }}, but the primary
+          certificate algorithm is {{ certificates_primary_algorithm }}. Changing
           the CA algorithm reissues the CA and invalidates every certificate it signed.
           Pass --certificate-ca-renew to reissue the CA and all certificates.
       when:

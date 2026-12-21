@@ -57,7 +57,8 @@
         ownca_path: "{{ _certificates_selected_ca_cert }}"
         ownca_privatekey_path: "{{ _certificates_selected_ca_key }}"
         ownca_not_after: "+{{ certificates_validity_days }}d"
-        force: "{{ (certificates_renew | bool) or (certificates_ca_renew | bool) or (_certificates_missing_sans | length > 0) }}"
+        force: "{{ (certificates_renew | bool) or (certificates_ca_renew | bool)
+                  or _certificates_primary_changed | bool or (_certificates_missing_sans | length > 0) }}"
 
 - name: 'Issue client certificate'
   when:
@@ -92,4 +93,5 @@
         ownca_path: "{{ _certificates_selected_ca_cert }}"
         ownca_privatekey_path: "{{ _certificates_selected_ca_key }}"
         ownca_not_after: "+{{ certificates_validity_days }}d"
-        force: "{{ (certificates_renew | bool) or (certificates_ca_renew | bool) }}"
+        force: "{{ (certificates_renew | bool) or (certificates_ca_renew | bool)
+                  or _certificates_primary_changed | bool }}"

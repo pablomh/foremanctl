@@ -9,8 +9,8 @@ _CANDLEPIN_FILE_SUFFIXES = {
 
 
 @pytest.fixture(scope="module")
-def candlepin_tomcat_key_path(obsah_params):
-    algorithm = (obsah_params.get('certificates_algorithms') or ['RSA', 'ML-DSA-87'])[0]
+def candlepin_tomcat_key_path(certificates):
+    algorithm = certificates['certificates_primary_algorithm']
     return f'/etc/candlepin/certs/candlepin-{_CANDLEPIN_FILE_SUFFIXES[algorithm]}.key'
 
 

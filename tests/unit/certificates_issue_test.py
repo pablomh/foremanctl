@@ -105,7 +105,7 @@ def issue_certificates(directory, algorithm=None):
 
     command = [ansible_playbook, '-i', 'localhost,', str(playbook)]
     if algorithm is not None:
-        command.extend(['-e', json.dumps({'certificates_algorithms': [algorithm]})])
+        command.extend(['-e', json.dumps({'certificates_enabled_algorithms': [algorithm]})])
 
     environment = dict(os.environ, ANSIBLE_ROLES_PATH=ROLES_DIR)
     if os.path.isdir(COLLECTIONS_DIR):

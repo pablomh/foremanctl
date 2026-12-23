@@ -31,12 +31,15 @@
 
 - name: Resolve the effective image reference per deployed image unit
   ansible.builtin.set_fact:
-    images_effective_image: "{{ images_effective_image | default({}) | combine({item.key | regex_replace('-image\\.service$', ''): _ref}) }}"
-  loop: "{{ _images_unit_info.units | default({}) | dict2items }}"
-  when: _ref | length > 0
+    images_effective_image: "{{ dict(_names | zip(_refs) | selectattr(1, 'ne', none) | list) }}"
   vars:
-    _refs: "{{ item.value.execstart | default('') | regex_search('pull --policy \\S+ (\\S+)', '\\1') }}"
-    _ref: "{{ (_refs | first) if _refs else '' }}"
+    _names: >-
+      {{ _images_unit_info.units | default({}) | dict2items
+         | map(attribute='key') | map('regex_replace', '-image\\.service$', '') | list }}
+    _refs: >-
+      {{ _images_unit_info.units | default({}) | dict2items
+         | map(attribute='value.execstart')
+         | map('regex_findall', 'pull --policy \\S+ (\\S+)') | map('first') | map('default', none) | list }}
 
 - name: Pull the deployed images
   containers.podman.podman_image:

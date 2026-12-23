@@ -84,40 +84,38 @@
       {{ images_deployed_names | default([])
          | select('in', _images_changed + _images_local + _images_missing) | list }}
 
-- name: Pull images
-  block:
-    - name: Set Policy=always to force image pull
-      ansible.builtin.copy:
-        dest: "{{ images_quadlet_dir }}/{{ item }}.image.d/00-pull-always.conf"
-        content: |
-          [Image]
-          Policy=always
-        mode: "0644"
-      loop: "{{ images_units_to_restart }}"
-      when: images_units_to_restart | length > 0
+- name: Set Policy=always to force image pull
+  ansible.builtin.copy:
+    dest: "{{ images_quadlet_dir }}/{{ item }}.image.d/00-pull-always.conf"
+    content: |
+      [Image]
+      Policy=always
+    mode: "0644"
+  loop: "{{ images_units_to_restart }}"
+  when: images_units_to_restart | length > 0
 
-    - name: Run daemon reload
-      ansible.builtin.systemd:
-        daemon_reload: true
-      when: images_units_to_restart | length > 0
+- name: Run daemon reload
+  ansible.builtin.systemd:
+    daemon_reload: true
+  when: images_units_to_restart | length > 0
 
-    - name: Pull images serially via image services
-      ansible.builtin.systemd:
-        name: "{{ item }}-image.service"
-        state: restarted
-      loop: "{{ images_units_to_restart }}"
-      async: "{{ (images_pull_timeout | int) + 60 }}"
-      poll: 5
-      when: images_units_to_restart | length > 0
+- name: Pull images serially via image services
+  ansible.builtin.systemd:
+    name: "{{ item }}-image.service"
+    state: restarted
+  loop: "{{ images_units_to_restart }}"
+  async: "{{ (images_pull_timeout | int) + 60 }}"
+  poll: 5
+  when: images_units_to_restart | length > 0
 
-    - name: Remove Policy=always drop-ins
-      ansible.builtin.file:
-        path: "{{ images_quadlet_dir }}/{{ item }}.image.d/00-pull-always.conf"
-        state: absent
-      loop: "{{ images_units_to_restart }}"
-      when: images_units_to_restart | length > 0
+- name: Remove Policy=always drop-ins
+  ansible.builtin.file:
+    path: "{{ images_quadlet_dir }}/{{ item }}.image.d/00-pull-always.conf"
+    state: absent
+  loop: "{{ images_units_to_restart }}"
+  when: images_units_to_restart | length > 0
 
-    - name: Run daemon reload
-      ansible.builtin.systemd:
-        daemon_reload: true
-      when: images_units_to_restart | length > 0
+- name: Run daemon reload
+  ansible.builtin.systemd:
+    daemon_reload: true
+  when: images_units_to_restart | length > 0

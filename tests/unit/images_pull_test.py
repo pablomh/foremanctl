@@ -50,7 +50,7 @@ def test_pull_images_fails_fast_in_air_gapped():
 def test_pull_images_fails_on_registry_pull_failure():
     tasks = load_tasks()
     names = [task['name'] for task in tasks]
-    assert names.index('Fail when any registry image could not be pulled') < names.index('Pull images')
+    assert names.index('Fail when any registry image could not be pulled') < names.index('Pull images serially via image services')
     fail = next(task for task in tasks if task['name'] == 'Fail when any registry image could not be pulled')
     assert fail['ansible.builtin.assert']['that'] == '_images_failed_registry | length == 0'
     assert "No service was restarted" in fail['ansible.builtin.assert']['fail_msg']
@@ -65,7 +65,7 @@ def test_pull_images_restarts_only_changed_units():
     tasks = load_tasks()
     names = [task['name'] for task in tasks]
     assert names.index('Compute the image units to restart, in deployment order') < \
-        names.index('Pull images')
+        names.index('Pull images serially via image services')
     classify = next(task for task in tasks
                     if task['name'] == 'Compute which image units need their service restarted')
     classification = yaml.safe_dump(classify)

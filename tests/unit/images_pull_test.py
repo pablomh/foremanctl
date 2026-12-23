@@ -43,7 +43,7 @@ def test_pull_images_fails_fast_in_air_gapped():
 
 def test_pull_images_reloads_systemd_before_air_gapped_fail():
     names = [task['name'] for task in load_tasks()]
-    assert names.index('Refresh systemd configuration') < names.index('Block image pulling in air-gapped mode')
+    assert names.index('Reload systemd after removing stale pull overrides') < names.index('Block image pulling in air-gapped mode')
 
 
 def test_pull_images_restarts_only_changed_units():

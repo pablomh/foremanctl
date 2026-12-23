@@ -1,6 +1,5 @@
 ---
-# Reload first so the quadlet re-render and stale force-pull override removal are in effect, including on the air-gapped abort path.
-- name: Refresh systemd configuration
+- name: Reload systemd after removing stale pull overrides
   ansible.builtin.systemd:
     daemon_reload: true
 

@@ -21,10 +21,16 @@ def all_tasks(tasks=None):
 
 
 def test_pull_images_skips_unchanged_images():
+    tasks = load_tasks()
     restart = next(task for task in all_tasks()
                    if task.get('name') == 'Pull images serially via image services')
     assert restart['loop'] == '{{ images_units_to_restart }}'
-    assert '00-pull-always.conf' not in yaml.safe_dump(load_tasks())
+    dump = yaml.safe_dump(tasks)
+    assert '00-pull-always.conf' in dump
+    for task in all_tasks():
+        for key in ('ansible.builtin.copy', 'ansible.builtin.file'):
+            if key in task and '00-pull-always.conf' in yaml.safe_dump(task):
+                assert task['loop'] == '{{ images_units_to_restart }}'
 
 
 def test_pull_images_is_module_only_no_shell():

@@ -85,6 +85,7 @@
          | select('in', _images_changed + _images_local + _images_missing) | list }}
 
 - name: Pull images
+  when: images_units_to_restart | length > 0
   block:
     - name: Set Policy=always to force image pull
       ansible.builtin.copy:
@@ -116,4 +117,3 @@
     - name: Run daemon reload
       ansible.builtin.systemd:
         daemon_reload: true
-  when: images_units_to_restart | length > 0

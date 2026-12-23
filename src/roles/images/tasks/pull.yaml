@@ -2,7 +2,6 @@
 - name: Reload systemd after removing stale pull overrides
   ansible.builtin.systemd:
     daemon_reload: true
-  when: images_air_gapped
 
 - name: Block image pulling in air-gapped mode
   ansible.builtin.fail:
@@ -11,36 +10,67 @@
       Ensure that all required images are available in local container storage.
   when: images_air_gapped
 
-- name: Pull images
-  block:
-    - name: Set Policy=always to force image pull
-      ansible.builtin.copy:
-        dest: "{{ images_quadlet_dir }}/{{ item }}.image.d/00-pull-always.conf"
-        content: |
-          [Image]
-          Policy=always
-        mode: "0644"
-      loop: "{{ images_deployed_names | default([]) }}"
+- name: Check which image quadlet units are deployed
+  ansible.builtin.stat:
+    path: "{{ images_quadlet_dir }}/{{ item }}.image"
+  loop: "{{ images_deployed_names | default([]) }}"
+  register: _images_unit_candidates
+  changed_when: false
 
-    - name: Run daemon reload
-      ansible.builtin.systemd:
-        daemon_reload: true
+# The merged ExecStart carries the pull policy and image reference; Policy=never images are not pulled.
+- name: Query the deployed image units
+  community.general.systemd_info:
+    unitname: "{{ _images_unit_candidates.results | selectattr('stat.exists') | map(attribute='item') | map('regex_replace', '$', '-image.service') | list }}"
+    extra_properties:
+      - ExecStart
+  register: _images_unit_info
+  failed_when: false
+  changed_when: false
+  when: _images_unit_candidates.results | selectattr('stat.exists') | list | length > 0
 
-    - name: Pull images serially via image services
-      ansible.builtin.systemd:
-        name: "{{ item }}-image.service"
-        state: restarted
-      loop: "{{ images_deployed_names | default([]) }}"
-      async: "{{ (images_pull_timeout | int) + 60 }}"
-      poll: 5
+- name: Resolve the effective image reference per deployed image unit
+  ansible.builtin.set_fact:
+    images_effective_image: "{{ images_effective_image | default({}) | combine({item.key | regex_replace('-image\\.service$', ''): _ref}) }}"
+  loop: "{{ _images_unit_info.units | default({}) | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  when:
+    - _match | length == 2
+    - _match[0] != 'never'
+  vars:
+    _match: "{{ item.value.execstart | default('') | regex_findall('pull --policy (\\S+) (\\S+)') | first | default([]) }}"
+    _ref: "{{ _match[1] }}"
 
-  always:
-    - name: Remove Policy=always drop-ins
-      ansible.builtin.file:
-        path: "{{ images_quadlet_dir }}/{{ item }}.image.d/00-pull-always.conf"
-        state: absent
-      loop: "{{ images_deployed_names | default([]) }}"
+- name: Pull the deployed images
+  containers.podman.podman_image:
+    name: "{{ item.value }}"
+    state: present
+    force: true
+    pull_extra_args: "--policy always --retry 3 --retry-delay 5s"
+    auth_file: "{{ images_registry_auth_file }}"
+  loop: "{{ images_effective_image | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  register: _images_pull
+  failed_when: false
 
-    - name: Run daemon reload
-      ansible.builtin.systemd:
-        daemon_reload: true
+- name: Fail when any image could not be pulled
+  ansible.builtin.assert:
+    that: _images_failed | length == 0
+    fail_msg: "pull-images failed to pull: {{ _images_failed | join(', ') }}. No service was restarted."
+  vars:
+    _images_failed: "{{ _images_pull.results | default([]) | selectattr('failed') | map(attribute='item.key') | list }}"
+
+- name: Compute the image units to restart, in deployment order
+  ansible.builtin.set_fact:
+    images_units_to_restart: "{{ images_deployed_names | default([]) | select('in', _images_changed) | list }}"
+  vars:
+    _images_changed: "{{ _images_pull.results | default([]) | selectattr('changed') | map(attribute='item.key') | list }}"
+
+- name: Restart the image services whose image changed
+  ansible.builtin.systemd:
+    name: "{{ item }}-image.service"
+    state: restarted
+  loop: "{{ images_units_to_restart }}"
+  async: "{{ (images_pull_timeout | int) + 60 }}"
+  poll: 5

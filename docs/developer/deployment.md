@@ -288,16 +288,11 @@ The `foremanctl pull-images` command is an optional pre-deployment step that pul
 
 The command uses the persisted deployment flavor and optional features. Before the first deployment, select them explicitly, for example `foremanctl pull-images --flavor katello --add-feature iop`. Subsequent runs reuse the persisted values. If neither an explicit nor persisted flavor is available, the command defaults to `katello`.
 
-`pull-images` deploys the `.image` unit files (making them available for quadlet to merge with any existing drop-ins from installed RPMs), then starts each `*-image.service` to perform the actual pull. To ensure mutable tags (such as `nightly`, `latest`, or `stream`) are always refreshed, `pull-images` temporarily creates a `Policy=always` drop-in before starting each service and removes it afterward, restoring `Policy=missing` for normal operation. See the [`Policy` field in `podman-image.unit(5)`](https://docs.podman.io/en/latest/markdown/podman-image.unit.5.html) for the full list of pull policies.
+`pull-images` deploys the `.image` unit files (making them available for quadlet to merge with any existing drop-ins from installed RPMs), then pulls every deployed image. The pull is done by the `containers.podman.podman_image` module with `force` and `--policy always`, so mutable tags (such as `nightly`, `latest`, or `stream`) are always refreshed; the effective image reference is resolved from systemd's merged `ExecStart` of each generated `*-image.service` (as returned by `community.general.systemd_info`; the quadlet generator merges the base unit plus any product-RPM or host drop-ins into it).
 
-```
-/etc/containers/systemd/
-  foreman.image.d/
-    00-pull-always.conf    # created by pull-images, removed after pull
-    90-user.conf           # permanent user override (if present)
-```
+Only images whose digest actually changed trigger a restart of their `*-image.service`; unchanged images are not restarted, so their services and all units that `Requires=` them (e.g. `foreman.service`, the dynflow workers and `postgresql.service` for the `postgresql` image) are left running. The changed images are already in local storage at that point, so restarting their image service (`Policy=missing`) does not pull again; it only propagates the restart to the units that require it.
 
-Because the pull goes through the image services, any `.image.d` drop-ins already in place (e.g., from a product RPM) are respected — the image is pulled from whatever source the merged configuration specifies.
+Because the effective reference comes from the merged unit, any `.image.d` drop-ins already in place (e.g., from a product RPM) are respected — the image is pulled from whatever source the merged configuration specifies. Images whose merged pull policy is `never` are not pulled.
 
 `pull-images` requires access to the configured container registry. It is rejected whenever air-gapped mode is active. For air-gapped installations, preload all required images into local container storage before running `foremanctl deploy --air-gapped`.
 

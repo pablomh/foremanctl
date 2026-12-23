@@ -1,9 +1,4 @@
 ---
-- name: Reload systemd after removing stale pull overrides
-  ansible.builtin.systemd:
-    daemon_reload: true
-  when: images_air_gapped
-
 - name: Block image pulling in air-gapped mode
   ansible.builtin.fail:
     msg: |
@@ -11,36 +6,69 @@
       Ensure that all required images are available in local container storage.
   when: images_air_gapped
 
+- name: Refresh systemd configuration
+  ansible.builtin.systemd:
+    daemon_reload: true
+
+# The generator merges quadlet + drop-ins; the last Image= line is the effective ref.
+- name: Read the generated image units
+  ansible.builtin.slurp:
+    src: "/run/systemd/generator/{{ item }}-image.service"
+  loop: "{{ images_deployed_names | default([]) }}"
+  register: _images_unit_files
+  failed_when: false
+  changed_when: false
+
+- name: Resolve the effective image reference per deployed image unit
+  ansible.builtin.set_fact:
+    images_effective_image: "{{ images_effective_image | default({}) | combine({item.item: _ref}) }}"
+  loop: "{{ _images_unit_files.results | default([]) }}"
+  when:
+    - not item.failed | default(true)
+    - _refs | length > 0
+  vars:
+    _refs: "{{ item.content | b64decode | regex_findall('(?m)^Image=([^\\n]+)$') }}"
+    _ref: "{{ _refs | last }}"
+
+- name: Pull the deployed images
+  containers.podman.podman_image:
+    name: "{{ item.value }}"
+    state: present
+    force: true
+    pull_extra_args: "--policy always"
+    auth_file: "{{ images_registry_auth_file }}"
+  loop: "{{ images_effective_image | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  register: _images_pull
+  failed_when: false
+
+- name: Report images that failed to pull
+  ansible.builtin.debug:
+    msg: "Pull of {{ item.item.value }} failed: {{ item.msg | default('unknown error') }}"
+  loop: "{{ _images_pull.results | default([]) }}"
+  when: item.failed | default(false)
+
+# Undecidable or localhost references restart as before.
+- name: Compute which image units need their service restarted
+  ansible.builtin.set_fact:
+    _images_changed: "{{ _images_pull.results | default([]) | selectattr('changed') | map(attribute='item') | map(attribute='key') | list }}"
+    _images_failed: "{{ _images_pull.results | default([]) | selectattr('failed') | map(attribute='item') | map(attribute='key') | list }}"
+    _images_local: "{{ images_effective_image | dict2items | selectattr('value', 'match', '^localhost/') | map(attribute='key') | list }}"
+    _images_missing: "{{ images_deployed_names | default([]) | difference(images_effective_image | default({}) | list) }}"
+
+- name: Compute the image units to restart, in deployment order
+  ansible.builtin.set_fact:
+    images_units_to_restart: >-
+      {{ images_deployed_names | default([])
+         | select('in', _images_changed + _images_failed + _images_local + _images_missing) | list }}
+
 - name: Pull images
   block:
-    - name: Set Policy=always to force image pull
-      ansible.builtin.copy:
-        dest: "{{ images_quadlet_dir }}/{{ item }}.image.d/00-pull-always.conf"
-        content: |
-          [Image]
-          Policy=always
-        mode: "0644"
-      loop: "{{ images_deployed_names | default([]) }}"
-
-    - name: Run daemon reload
-      ansible.builtin.systemd:
-        daemon_reload: true
-
     - name: Pull images serially via image services
       ansible.builtin.systemd:
         name: "{{ item }}-image.service"
         state: restarted
-      loop: "{{ images_deployed_names | default([]) }}"
+      loop: "{{ images_units_to_restart }}"
       async: "{{ (images_pull_timeout | int) + 60 }}"
       poll: 5
-
-  always:
-    - name: Remove Policy=always drop-ins
-      ansible.builtin.file:
-        path: "{{ images_quadlet_dir }}/{{ item }}.image.d/00-pull-always.conf"
-        state: absent
-      loop: "{{ images_deployed_names | default([]) }}"
-
-    - name: Run daemon reload
-      ansible.builtin.systemd:
-        daemon_reload: true

@@ -108,8 +108,8 @@
       loop: "{{ images_units_to_restart }}"
       async: "{{ (images_pull_timeout | int) + 60 }}"
       poll: 5
+      when: images_units_to_restart | length > 0
 
-  always:
     - name: Remove Policy=always drop-ins
       ansible.builtin.file:
         path: "{{ images_quadlet_dir }}/{{ item }}.image.d/00-pull-always.conf"

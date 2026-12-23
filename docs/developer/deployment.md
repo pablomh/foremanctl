@@ -299,8 +299,6 @@ Only images whose digest actually changed trigger a restart of their `*-image.se
     90-user.conf           # permanent user override (if present)
 ```
 
-Images that cannot be determined — an unresolvable reference, a failed pull, or a locally built image — are always restarted.
-
 Because the pull goes through the image services, any `.image.d` drop-ins already in place (e.g., from a product RPM) are respected — the image is pulled from whatever source the merged configuration specifies.
 
 `pull-images` requires access to the configured container registry. It is rejected whenever air-gapped mode is active. For air-gapped installations, preload all required images into local container storage before running `foremanctl deploy --air-gapped`.

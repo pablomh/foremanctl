@@ -63,6 +63,12 @@ def test_pull_images_reloads_systemd_before_resolving_references():
         names.index('Query the deployed image units')
 
 
+def test_pull_images_skips_never_policy_images():
+    resolve = next(task for task in load_tasks()
+                   if task['name'] == 'Resolve the effective image reference per deployed image unit')
+    assert "_match[0] != 'never'" in resolve['when']
+
+
 def test_pull_images_restarts_only_changed_units():
     names = ordered_names()
     assert names.index('Compute the image units to restart, in deployment order') < \

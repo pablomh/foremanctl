@@ -17,7 +17,7 @@
   register: _images_unit_candidates
   changed_when: false
 
-# The merged ExecStart carries the image reference passed to podman pull.
+# The merged ExecStart carries the pull policy and image reference; Policy=never images are not pulled.
 - name: Query the deployed image units
   community.general.systemd_info:
     unitname: "{{ _images_unit_candidates.results | selectattr('stat.exists') | map(attribute='item') | map('regex_replace', '$', '-image.service') | list }}"
@@ -34,9 +34,12 @@
   loop: "{{ _images_unit_info.units | default({}) | dict2items }}"
   loop_control:
     label: "{{ item.key }}"
-  when: _ref | length > 0
+  when:
+    - _match | length == 2
+    - _match[0] != 'never'
   vars:
-    _ref: "{{ item.value.execstart | default('') | regex_findall('pull --policy \\S+ (\\S+)') | first | default('') }}"
+    _match: "{{ item.value.execstart | default('') | regex_findall('pull --policy (\\S+) (\\S+)') | first | default([]) }}"
+    _ref: "{{ _match[1] }}"
 
 - name: Pull the deployed images
   containers.podman.podman_image:

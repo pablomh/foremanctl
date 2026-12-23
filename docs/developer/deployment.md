@@ -292,7 +292,7 @@ The command uses the persisted deployment flavor and optional features. Before t
 
 Only images whose digest actually changed trigger a restart of their `*-image.service`; unchanged images are not restarted, so their services and all units that `Requires=` them (e.g. `foreman.service`, the dynflow workers and `postgresql.service` for the `postgresql` image) are left running. The changed images are already in local storage at that point, so restarting their image service (`Policy=missing`) does not pull again; it only propagates the restart to the units that require it.
 
-Because the effective reference comes from the merged unit, any `.image.d` drop-ins already in place (e.g., from a product RPM) are respected — the image is pulled from whatever source the merged configuration specifies.
+Because the effective reference comes from the merged unit, any `.image.d` drop-ins already in place (e.g., from a product RPM) are respected — the image is pulled from whatever source the merged configuration specifies. Images whose merged pull policy is `never` are not pulled.
 
 `pull-images` requires access to the configured container registry. It is rejected whenever air-gapped mode is active. For air-gapped installations, preload all required images into local container storage before running `foremanctl deploy --air-gapped`.
 

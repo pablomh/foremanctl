@@ -2,6 +2,7 @@
 - name: Reload systemd after removing stale pull overrides
   ansible.builtin.systemd:
     daemon_reload: true
+  when: images_air_gapped
 
 - name: Block image pulling in air-gapped mode
   ansible.builtin.fail:

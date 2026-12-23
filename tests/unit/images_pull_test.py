@@ -60,9 +60,10 @@ def test_pull_images_fails_on_registry_pull_failure():
     assert "No service was restarted" in fail['ansible.builtin.assert']['fail_msg']
 
 
-def test_pull_images_reloads_systemd_before_air_gapped_fail():
-    names = [task['name'] for task in load_tasks()]
-    assert names.index('Reload systemd after removing stale pull overrides') < names.index('Block image pulling in air-gapped mode')
+def test_pull_images_reloads_systemd_only_in_air_gapped():
+    reload_task = next(task for task in load_tasks()
+                       if task['name'] == 'Reload systemd after removing stale pull overrides')
+    assert reload_task['when'] == 'images_air_gapped'
 
 
 def test_pull_images_restarts_only_changed_units():

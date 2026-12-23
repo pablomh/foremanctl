@@ -299,7 +299,7 @@ Only images whose digest actually changed trigger a restart of their `*-image.se
     90-user.conf           # permanent user override (if present)
 ```
 
-Images that cannot be determined — an unresolvable reference, a failed pull, or a locally built `localhost/` image (such as the candlepin alt-image) — are always restarted.
+Images that cannot be determined — an unresolvable reference, a failed pull, or a locally built image — are always restarted.
 
 Because the pull goes through the image services, any `.image.d` drop-ins already in place (e.g., from a product RPM) are respected — the image is pulled from whatever source the merged configuration specifies.
 

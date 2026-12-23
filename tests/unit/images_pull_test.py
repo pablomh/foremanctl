@@ -20,13 +20,18 @@ def all_tasks(tasks=None):
             yield from all_tasks([child])
 
 
+def ordered_names():
+    return [task.get('name') for task in all_tasks()]
+
+
 def test_pull_images_skips_unchanged_images():
-    tasks = load_tasks()
     restart = next(task for task in all_tasks()
                    if task.get('name') == 'Pull images serially via image services')
     assert restart['loop'] == '{{ images_units_to_restart }}'
-    dump = yaml.safe_dump(tasks)
+    dump = yaml.safe_dump(load_tasks())
     assert '00-pull-always.conf' in dump
+    block = next(task for task in load_tasks() if task.get('name') == 'Pull images')
+    assert block['when'] == 'images_units_to_restart | length > 0'
     for task in all_tasks():
         for key in ('ansible.builtin.copy', 'ansible.builtin.file'):
             if key in task and '00-pull-always.conf' in yaml.safe_dump(task):
@@ -48,10 +53,9 @@ def test_pull_images_fails_fast_in_air_gapped():
 
 
 def test_pull_images_fails_on_registry_pull_failure():
-    tasks = load_tasks()
-    names = [task['name'] for task in tasks]
+    names = ordered_names()
     assert names.index('Fail when any registry image could not be pulled') < names.index('Pull images serially via image services')
-    fail = next(task for task in tasks if task['name'] == 'Fail when any registry image could not be pulled')
+    fail = next(task for task in load_tasks() if task['name'] == 'Fail when any registry image could not be pulled')
     assert fail['ansible.builtin.assert']['that'] == '_images_failed_registry | length == 0'
     assert "No service was restarted" in fail['ansible.builtin.assert']['fail_msg']
 
@@ -63,7 +67,7 @@ def test_pull_images_reloads_systemd_before_air_gapped_fail():
 
 def test_pull_images_restarts_only_changed_units():
     tasks = load_tasks()
-    names = [task['name'] for task in tasks]
+    names = ordered_names()
     assert names.index('Compute the image units to restart, in deployment order') < \
         names.index('Pull images serially via image services')
     classify = next(task for task in tasks

@@ -26,16 +26,9 @@ def ordered_names():
 
 def test_pull_images_skips_unchanged_images():
     restart = next(task for task in all_tasks()
-                   if task.get('name') == 'Pull images serially via image services')
+                   if task.get('name') == 'Restart the image services whose image changed')
     assert restart['loop'] == '{{ images_units_to_restart }}'
-    dump = yaml.safe_dump(load_tasks())
-    assert '00-pull-always.conf' in dump
-    block = next(task for task in load_tasks() if task.get('name') == 'Pull images')
-    assert block['when'] == 'images_units_to_restart | length > 0'
-    for task in all_tasks():
-        for key in ('ansible.builtin.copy', 'ansible.builtin.file'):
-            if key in task and '00-pull-always.conf' in yaml.safe_dump(task):
-                assert task['loop'] == '{{ images_units_to_restart }}'
+    assert '00-pull-always.conf' not in yaml.safe_dump(load_tasks())
 
 
 def test_pull_images_is_module_only_no_shell():
@@ -54,23 +47,27 @@ def test_pull_images_fails_fast_in_air_gapped():
 
 def test_pull_images_fails_on_registry_pull_failure():
     names = ordered_names()
-    assert names.index('Fail when any registry image could not be pulled') < names.index('Pull images serially via image services')
+    assert names.index('Fail when any registry image could not be pulled') < names.index('Restart the image services whose image changed')
     fail = next(task for task in load_tasks() if task['name'] == 'Fail when any registry image could not be pulled')
     assert fail['ansible.builtin.assert']['that'] == '_images_failed_registry | length == 0'
     assert "No service was restarted" in fail['ansible.builtin.assert']['fail_msg']
 
 
-def test_pull_images_reloads_systemd_only_in_air_gapped():
+def test_pull_images_reloads_systemd_before_resolving_references():
+    names = ordered_names()
     reload_task = next(task for task in load_tasks()
                        if task['name'] == 'Reload systemd after removing stale pull overrides')
-    assert reload_task['when'] == 'images_air_gapped'
+    assert 'when' not in reload_task
+    assert names.index('Reload systemd after removing stale pull overrides') < \
+        names.index('Block image pulling in air-gapped mode') < \
+        names.index('Query the deployed image units')
 
 
 def test_pull_images_restarts_only_changed_units():
     tasks = load_tasks()
     names = ordered_names()
     assert names.index('Compute the image units to restart, in deployment order') < \
-        names.index('Pull images serially via image services')
+        names.index('Restart the image services whose image changed')
     classify = next(task for task in tasks
                     if task['name'] == 'Compute which image units need their service restarted')
     classification = yaml.safe_dump(classify)

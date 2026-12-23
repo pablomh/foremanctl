@@ -2,7 +2,6 @@
 - name: Reload systemd after removing stale pull overrides
   ansible.builtin.systemd:
     daemon_reload: true
-  when: images_air_gapped
 
 - name: Block image pulling in air-gapped mode
   ansible.builtin.fail:
@@ -31,15 +30,13 @@
 
 - name: Resolve the effective image reference per deployed image unit
   ansible.builtin.set_fact:
-    images_effective_image: "{{ dict(_names | zip(_refs) | selectattr(1, 'ne', none) | list) }}"
+    images_effective_image: "{{ images_effective_image | default({}) | combine({item.key | regex_replace('-image\\.service$', ''): _ref}) }}"
+  loop: "{{ _images_unit_info.units | default({}) | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  when: _ref | length > 0
   vars:
-    _names: >-
-      {{ _images_unit_info.units | default({}) | dict2items
-         | map(attribute='key') | map('regex_replace', '-image\\.service$', '') | list }}
-    _refs: >-
-      {{ _images_unit_info.units | default({}) | dict2items
-         | map(attribute='value.execstart')
-         | map('regex_findall', 'pull --policy \\S+ (\\S+)') | map('first') | map('default', none) | list }}
+    _ref: "{{ item.value.execstart | default('') | regex_findall('pull --policy \\S+ (\\S+)') | first | default('') }}"
 
 - name: Pull the deployed images
   containers.podman.podman_image:
@@ -88,36 +85,10 @@
       {{ images_deployed_names | default([])
          | select('in', _images_changed + _images_local + _images_missing) | list }}
 
-- name: Pull images
-  when: images_units_to_restart | length > 0
-  block:
-    - name: Set Policy=always to force image pull
-      ansible.builtin.copy:
-        dest: "{{ images_quadlet_dir }}/{{ item }}.image.d/00-pull-always.conf"
-        content: |
-          [Image]
-          Policy=always
-        mode: "0644"
-      loop: "{{ images_units_to_restart }}"
-
-    - name: Run daemon reload
-      ansible.builtin.systemd:
-        daemon_reload: true
-
-    - name: Pull images serially via image services
-      ansible.builtin.systemd:
-        name: "{{ item }}-image.service"
-        state: restarted
-      loop: "{{ images_units_to_restart }}"
-      async: "{{ (images_pull_timeout | int) + 60 }}"
-      poll: 5
-
-    - name: Remove Policy=always drop-ins
-      ansible.builtin.file:
-        path: "{{ images_quadlet_dir }}/{{ item }}.image.d/00-pull-always.conf"
-        state: absent
-      loop: "{{ images_units_to_restart }}"
-
-    - name: Run daemon reload
-      ansible.builtin.systemd:
-        daemon_reload: true
+- name: Restart the image services whose image changed
+  ansible.builtin.systemd:
+    name: "{{ item }}-image.service"
+    state: restarted
+  loop: "{{ images_units_to_restart }}"
+  async: "{{ (images_pull_timeout | int) + 60 }}"
+  poll: 5

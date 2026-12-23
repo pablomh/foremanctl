@@ -45,11 +45,11 @@ def test_pull_images_fails_fast_in_air_gapped():
     assert fail_task['when'] == 'images_air_gapped'
 
 
-def test_pull_images_fails_on_registry_pull_failure():
+def test_pull_images_fails_on_pull_failure():
     names = ordered_names()
-    assert names.index('Fail when any registry image could not be pulled') < names.index('Restart the image services whose image changed')
-    fail = next(task for task in load_tasks() if task['name'] == 'Fail when any registry image could not be pulled')
-    assert fail['ansible.builtin.assert']['that'] == '_images_failed_registry | length == 0'
+    assert names.index('Fail when any image could not be pulled') < names.index('Restart the image services whose image changed')
+    fail = next(task for task in load_tasks() if task['name'] == 'Fail when any image could not be pulled')
+    assert fail['ansible.builtin.assert']['that'] == '_images_failed | length == 0'
     assert "No service was restarted" in fail['ansible.builtin.assert']['fail_msg']
 
 
@@ -64,16 +64,12 @@ def test_pull_images_reloads_systemd_before_resolving_references():
 
 
 def test_pull_images_restarts_only_changed_units():
-    tasks = load_tasks()
     names = ordered_names()
     assert names.index('Compute the image units to restart, in deployment order') < \
         names.index('Restart the image services whose image changed')
-    classify = next(task for task in tasks
-                    if task['name'] == 'Compute which image units need their service restarted')
-    classification = yaml.safe_dump(classify)
-    assert "_images_changed" in classification
-    assert "_images_local" in classification
-    assert "_images_missing" in classification
+    compute = next(task for task in load_tasks()
+                   if task['name'] == 'Compute the image units to restart, in deployment order')
+    assert "selectattr('changed')" in compute['vars']['_images_changed']
 
 
 def test_pull_images_pulls_with_force_and_always_policy():

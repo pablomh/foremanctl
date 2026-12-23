@@ -41,6 +41,15 @@ def test_pull_images_fails_fast_in_air_gapped():
     assert fail_task['when'] == 'images_air_gapped'
 
 
+def test_pull_images_fails_on_registry_pull_failure():
+    tasks = load_tasks()
+    names = [task['name'] for task in tasks]
+    assert names.index('Fail when any registry image could not be pulled') < names.index('Pull images')
+    fail = next(task for task in tasks if task['name'] == 'Fail when any registry image could not be pulled')
+    assert fail['ansible.builtin.assert']['that'] == '_images_failed_registry | length == 0'
+    assert "No service was restarted" in fail['ansible.builtin.assert']['fail_msg']
+
+
 def test_pull_images_reloads_systemd_before_air_gapped_fail():
     names = [task['name'] for task in load_tasks()]
     assert names.index('Reload systemd after removing stale pull overrides') < names.index('Block image pulling in air-gapped mode')
@@ -55,7 +64,6 @@ def test_pull_images_restarts_only_changed_units():
                     if task['name'] == 'Compute which image units need their service restarted')
     classification = yaml.safe_dump(classify)
     assert "_images_changed" in classification
-    assert "_images_failed" in classification
     assert "_images_local" in classification
     assert "_images_missing" in classification
 
@@ -68,3 +76,4 @@ def test_pull_images_pulls_with_force_and_always_policy():
     assert module['force'] is True
     assert module['auth_file'] == '{{ images_registry_auth_file }}'
     assert 'always' in module['pull_extra_args']
+    assert '--retry' in module['pull_extra_args']

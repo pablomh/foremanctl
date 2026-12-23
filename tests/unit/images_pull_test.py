@@ -31,7 +31,7 @@ def test_pull_images_is_module_only_no_shell():
     for task in all_tasks():
         if 'block' in task or 'always' in task:
             continue
-        action = next((key for key in task if key.startswith(('ansible.builtin.', 'containers.podman.'))), None)
+        action = next((key for key in task if key.startswith(('ansible.builtin.', 'containers.podman.', 'community.general.'))), None)
         assert action is not None, task
         assert action not in ('ansible.builtin.shell', 'ansible.builtin.command'), task
 

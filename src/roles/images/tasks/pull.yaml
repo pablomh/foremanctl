@@ -11,25 +11,32 @@
       Ensure that all required images are available in local container storage.
   when: images_air_gapped
 
-# The generator merges quadlet + drop-ins; the last Image= line is the effective ref.
-- name: Read the generated image units
-  ansible.builtin.slurp:
-    src: "/run/systemd/generator/{{ item }}-image.service"
+- name: Check which image quadlet units are deployed
+  ansible.builtin.stat:
+    path: "{{ images_quadlet_dir }}/{{ item }}.image"
   loop: "{{ images_deployed_names | default([]) }}"
-  register: _images_unit_files
+  register: _images_unit_candidates
+  changed_when: false
+
+# The merged ExecStart carries the image reference passed to podman pull.
+- name: Query the deployed image units
+  community.general.systemd_info:
+    unitname: "{{ _images_unit_candidates.results | selectattr('stat.exists') | map(attribute='item') | map('regex_replace', '$', '-image.service') | list }}"
+    extra_properties:
+      - ExecStart
+  register: _images_unit_info
   failed_when: false
   changed_when: false
+  when: _images_unit_candidates.results | selectattr('stat.exists') | list | length > 0
 
 - name: Resolve the effective image reference per deployed image unit
   ansible.builtin.set_fact:
-    images_effective_image: "{{ images_effective_image | default({}) | combine({item.item: _ref}) }}"
-  loop: "{{ _images_unit_files.results | default([]) }}"
-  when:
-    - not item.failed | default(true)
-    - _refs | length > 0
+    images_effective_image: "{{ images_effective_image | default({}) | combine({item.key | regex_replace('-image\\.service$', ''): _ref}) }}"
+  loop: "{{ _images_unit_info.units | default({}) | dict2items }}"
+  when: _ref | length > 0
   vars:
-    _refs: "{{ item.content | b64decode | regex_findall('(?m)^Image=([^\\n]+)$') }}"
-    _ref: "{{ _refs | last }}"
+    _refs: "{{ item.value.execstart | default('') | regex_search('pull --policy \\S+ (\\S+)', '\\1') }}"
+    _ref: "{{ (_refs | first) if _refs else '' }}"
 
 - name: Pull the deployed images
   containers.podman.podman_image:

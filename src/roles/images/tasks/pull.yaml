@@ -1,14 +1,15 @@
 ---
+# Reload first so the quadlet re-render and stale force-pull override removal are in effect, including on the air-gapped abort path.
+- name: Refresh systemd configuration
+  ansible.builtin.systemd:
+    daemon_reload: true
+
 - name: Block image pulling in air-gapped mode
   ansible.builtin.fail:
     msg: |
       Image pulling is disabled in air-gapped mode.
       Ensure that all required images are available in local container storage.
   when: images_air_gapped
-
-- name: Refresh systemd configuration
-  ansible.builtin.systemd:
-    daemon_reload: true
 
 # The generator merges quadlet + drop-ins; the last Image= line is the effective ref.
 - name: Read the generated image units

@@ -37,9 +37,13 @@ def test_pull_images_is_module_only_no_shell():
 
 
 def test_pull_images_fails_fast_in_air_gapped():
-    fail_task = load_tasks()[0]
-    assert fail_task['name'] == 'Block image pulling in air-gapped mode'
+    fail_task = next(task for task in load_tasks() if task['name'] == 'Block image pulling in air-gapped mode')
     assert fail_task['when'] == 'images_air_gapped'
+
+
+def test_pull_images_reloads_systemd_before_air_gapped_fail():
+    names = [task['name'] for task in load_tasks()]
+    assert names.index('Refresh systemd configuration') < names.index('Block image pulling in air-gapped mode')
 
 
 def test_pull_images_restarts_only_changed_units():
